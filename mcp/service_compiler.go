@@ -68,6 +68,7 @@ func (c *serviceCompiler) Compile(ctx context.Context) (*Service, error) {
 		return nil, err
 	}
 	catalog := newCatalog(plans.tools, resources)
+	catalog.describeToolEnabled = c.config.EnableDescribeTool
 	var policy *authorization.Policy
 	if len(c.config.Indexed) == 0 {
 		policy, err = compileAuthorizationPolicy(c.config.Authorization, catalog)
@@ -84,6 +85,11 @@ func (c *serviceCompiler) Compile(ctx context.Context) (*Service, error) {
 	if len(c.config.Indexed) > 0 {
 		service.lazy, err = newLazyCatalog(c.config, service)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if c.config.EnableDescribeTool {
+		if err := service.registerDescribeTool(); err != nil {
 			return nil, err
 		}
 	}

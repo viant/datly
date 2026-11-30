@@ -18,6 +18,7 @@ type lazyCatalog struct {
 	base       []*registry.RegisteredComponent
 	targets    map[string]spec.Key
 	components map[string]spec.Key
+	toolRules  map[string][]string
 	prepared   map[string]*registry.RegisteredComponent
 	active     atomic.Pointer[Service]
 	mu         sync.Mutex
@@ -28,6 +29,7 @@ func newLazyCatalog(config Config, base *Service) (*lazyCatalog, error) {
 		return nil, fmt.Errorf("indexed MCP component loader is required")
 	}
 	result := &lazyCatalog{config: config, base: append([]*registry.RegisteredComponent(nil), config.Components...), targets: map[string]spec.Key{}, components: map[string]spec.Key{}, prepared: map[string]*registry.RegisteredComponent{}}
+	result.toolRules = make(map[string][]string)
 	baseKeys := map[string]bool{}
 	for _, component := range config.Components {
 		if component != nil && component.Component != nil {
@@ -60,6 +62,10 @@ func newLazyCatalog(config Config, base *Service) (*lazyCatalog, error) {
 					return nil, fmt.Errorf("duplicate or empty indexed MCP tool name %q", name)
 				}
 				result.targets[name] = component.Key
+				if config.Authorization != nil && config.Authorization.Tools[name] != nil {
+					key := component.Key.String()
+					result.toolRules[key] = append(result.toolRules[key], name)
+				}
 				result.components[component.Key.String()] = component.Key
 			}
 		}
@@ -92,6 +98,12 @@ func (l *lazyCatalog) prepareAll(ctx context.Context) error {
 func (l *lazyCatalog) prepare(ctx context.Context, keys []spec.Key) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(keys) == 1 && l.prepared[keys[0].String()] != nil {
+		return nil
+	}
 	staged := clonePrepared(l.prepared)
 	changed := false
 	if err := l.prepareClosure(ctx, staged, &changed, keys); err != nil {
@@ -112,20 +124,26 @@ func (l *lazyCatalog) prepare(ctx context.Context, keys []spec.Key) error {
 	config := l.config
 	config.Components = components
 	config.Indexed = nil
+	config.EnableDescribeTool = false
 	config.Loader = nil
 	if config.Authorization != nil && len(config.Authorization.Tools) > 0 {
-		policy := cloneAuthorizationPolicy(config.Authorization)
-		policy.Tools = map[string]*authorization.Authorization{}
-		for name, key := range l.targets {
-			if rule, exists := config.Authorization.Tools[name]; exists && staged[key.String()] != nil {
-				policy.Tools[name] = cloneAuthorization(rule)
+		policy := *config.Authorization
+		policy.Tools = make(map[string]*authorization.Authorization)
+		for key := range staged {
+			for _, name := range l.toolRules[key] {
+				policy.Tools[name] = config.Authorization.Tools[name]
 			}
 		}
-		config.Authorization = policy
+		config.Authorization = &policy
 	}
 	compiled, err := (&serviceCompiler{config: config}).Compile(ctx)
 	if err != nil {
 		return err
+	}
+	if l.config.EnableDescribeTool {
+		entry, _ := l.service().registry.ToolRegistry.Get(DescribeToolName)
+		compiled.catalog.describeToolEnabled = true
+		compiled.registry.RegisterTool(entry)
 	}
 	l.prepared = staged
 	l.active.Store(compiled)
@@ -267,7 +285,7 @@ func compileIndexedAuthorizationPolicy(source *authorization.Policy, catalog *Ca
 		}
 	}
 	for name := range policy.Tools {
-		if _, ok := catalog.Tool(name); !ok && !names[name] {
+		if !catalog.hasPublishedTool(name) && !names[name] {
 			return nil, fmt.Errorf("MCP authorization references unknown tool %q", name)
 		}
 		if err := validateAuthorizationRule("tool "+name, policy.Tools[name]); err != nil {

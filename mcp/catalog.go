@@ -8,9 +8,10 @@ import (
 )
 
 type Catalog struct {
-	tools     map[string]*tool.Plan
-	names     []string
-	resources *mcpresource.Catalog
+	describeToolEnabled bool
+	tools               map[string]*tool.Plan
+	names               []string
+	resources           *mcpresource.Catalog
 }
 
 func (c *Catalog) ResourceCatalog() *mcpresource.Catalog {
@@ -26,6 +27,14 @@ func (c *Catalog) Tool(name string) (*tool.Plan, bool) {
 	}
 	result, ok := c.tools[name]
 	return result, ok
+}
+
+func (c *Catalog) hasPublishedTool(name string) bool {
+	if c != nil && c.describeToolEnabled && name == DescribeToolName {
+		return true
+	}
+	_, exists := c.Tool(name)
+	return exists
 }
 
 func (c *Catalog) ToolNames() []string {

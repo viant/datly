@@ -20,6 +20,8 @@ import (
 )
 
 type Config struct {
+	// EnableDescribeTool exposes exact-name discovery through standard tools/call.
+	EnableDescribeTool bool
 	// StrictArguments rejects undeclared tool arguments and unknown ordinary
 	// JSON body members through the native decoder. The default ignores
 	// extra names without granting them input, binding or authorization authority.

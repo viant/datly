@@ -62,7 +62,7 @@ func registerSkillToolBridge(registry *mcpserver.Registry, authorize func(contex
 		if err != nil {
 			return nil, jsonrpc.NewInvalidParamsError(err.Error(), nil)
 		}
-		return structuredSkillToolResult(result)
+		return structuredMetadataResult(result)
 	}); err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func registerSkillToolBridge(registry *mcpserver.Registry, authorize func(contex
 		if err != nil {
 			return nil, err
 		}
-		return structuredSkillToolResult(skillListToolOutput{ResultType: string(schema.ResultTypeComplete), Skills: result.Skills, NextCursor: result.NextCursor, TTLMillis: 0, CacheScope: "private"})
+		return structuredMetadataResult(skillListToolOutput{ResultType: string(schema.ResultTypeComplete), Skills: result.Skills, NextCursor: result.NextCursor, TTLMillis: 0, CacheScope: "private"})
 	}); err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func registerSkillToolBridge(registry *mcpserver.Registry, authorize func(contex
 						}
 					}
 				}
-				return structuredSkillToolResult(skillGetToolOutput{ResultType: string(schema.ResultTypeComplete), Skill: entry, TTLMillis: 0, CacheScope: "private"})
+				return structuredMetadataResult(skillGetToolOutput{ResultType: string(schema.ResultTypeComplete), Skill: entry, TTLMillis: 0, CacheScope: "private"})
 			}
 		}
 		return nil, jsonrpc.NewInvalidParamsError("unknown skill URI", nil)
@@ -121,7 +121,7 @@ func registerSkillToolBridge(registry *mcpserver.Registry, authorize func(contex
 		if !found || result == nil {
 			return nil, jsonrpc.NewInvalidParamsError("unknown skill resource URI", nil)
 		}
-		return structuredSkillToolResult(skillResourceToolOutput{Contents: result.Contents})
+		return structuredMetadataResult(skillResourceToolOutput{Contents: result.Contents})
 	}); err != nil {
 		return err
 	}
@@ -160,14 +160,14 @@ func skillToolOutputSchema(list bool) *schema.ToolOutputSchema {
 	return &schema.ToolOutputSchema{Type: "object", Properties: properties, Required: []string{"resultType", key, "ttlMs", "cacheScope"}}
 }
 
-func structuredSkillToolResult(value interface{}) (*schema.CallToolResult, *jsonrpc.Error) {
+func structuredMetadataResult(value interface{}) (*schema.CallToolResult, *jsonrpc.Error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
-		return nil, jsonrpc.NewInternalError("skill metadata encoding failed", nil)
+		return nil, jsonrpc.NewInternalError("MCP metadata encoding failed", nil)
 	}
 	var object map[string]interface{}
 	if err = json.Unmarshal(raw, &object); err != nil {
-		return nil, jsonrpc.NewInternalError("skill metadata encoding failed", nil)
+		return nil, jsonrpc.NewInternalError("MCP metadata encoding failed", nil)
 	}
 	failed := false
 	return &schema.CallToolResult{Content: []schema.CallToolResultContentElem{schema.TextContent{Type: "text", Text: string(raw)}}, StructuredContent: object, IsError: &failed, ResultType: schema.ResultTypeComplete}, nil

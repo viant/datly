@@ -21,6 +21,9 @@ func (s *Service) AuthorizeCatalogTool(ctx context.Context, name, action string)
 	if s.authorizeCatalogTool == nil {
 		return nil
 	}
+	if name == DescribeToolName && s.catalog != nil && s.catalog.describeToolEnabled {
+		return nil
+	}
 	if name == SkillDiscoverTool || name == SkillListTool || name == SkillGetTool || name == SkillResourceReadTool {
 		return nil
 	}

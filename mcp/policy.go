@@ -27,7 +27,7 @@ func compileAuthorizationPolicy(source *authorization.Policy, catalog *Catalog) 
 		if strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("MCP authorization tool name is required")
 		}
-		if _, ok := catalog.Tool(name); !ok {
+		if !catalog.hasPublishedTool(name) {
 			return nil, fmt.Errorf("MCP authorization references unknown tool %q", name)
 		}
 		if err := validateAuthorizationRule("tool "+name, rule); err != nil {

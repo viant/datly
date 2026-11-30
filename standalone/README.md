@@ -131,6 +131,20 @@ execution retains its authorization. Catalog publication changes the next
 server response; clients may retain earlier metadata until its lease expires.
 No tools/list_changed publication notification is currently wired here.
 
+Set `MCP.EnableDescribeTool` to `true` to publish the optional `describe_tool`
+MCP tool. For example, send `tools/call` with these parameters:
+
+```json
+{"name":"describe_tool","arguments":{"name":"save_advertiser"}}
+```
+
+Read `result.structuredContent.tools` for the same tool entry that this caller
+would see in `tools/list`, including its effective input and output schemas for
+the negotiated protocol. The array contains one entry on an exact match and is
+empty for an unknown or catalog-denied name. The text content carries the same
+list result for clients that consume text. The lookup uses the registry's name
+index. On a cold lazy catalog it first prepares the target and its dependencies.
+
 Endpoint.Port zero or absent retains the original 8080 default. Explicit
 Endpoint.Address is an extension (including `127.0.0.1:0`). MCP.Port is a pointer,
 and explicit zero remains an allocated port. Nonpositive original HTTP and SQL

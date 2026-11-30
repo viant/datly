@@ -88,6 +88,15 @@ func (h *Handler) CallTool(ctx context.Context, request *jsonrpc.TypedRequest[*s
 		}
 		h.DefaultHandler.Registry = h.service.Registry()
 	}
+	if request != nil && request.Request != nil && h.ClientInitialize != nil && request.Request.Params.Meta.IoModelcontextprotocolProtocolVersion == "" {
+		// Stateful clients may supply the protocol version only during initialization.
+		envelope := *request
+		call := *request.Request
+		call.Params.Meta.IoModelcontextprotocolProtocolVersion = h.ClientInitialize.ProtocolVersion
+		envelope.Request = &call
+		request = &envelope
+	}
+
 	result, callErr := h.DefaultHandler.CallTool(h.withContext(ctx), request)
 	return attachToolTiming(ctx, result), callErr
 }

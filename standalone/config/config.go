@@ -89,6 +89,7 @@ type Endpoint struct {
 }
 
 type MCP struct {
+	EnableDescribeTool bool
 	// Nil defaults to five minutes; explicit zero disables tool catalog reuse.
 	ToolsListTtlMs *int64
 	// Zero keeps the native MCP transport request-body limit.

@@ -133,7 +133,7 @@ func TestToolsListUsesVerifiedCallerContractWithoutMutatingCatalog(t *testing.T)
 		t.Fatal(err)
 	}
 	defer rt.Shutdown(context.Background())
-	service, err := mcp.New(mcp.Config{Components: []*registry.RegisteredComponent{registered}, Invoker: rt})
+	service, err := mcp.New(mcp.Config{EnableDescribeTool: true, Components: []*registry.RegisteredComponent{registered}, Invoker: rt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,17 +146,38 @@ func TestToolsListUsesVerifiedCallerContractWithoutMutatingCatalog(t *testing.T)
 		t.Fatal(err)
 	}
 	handler.(*mcpserver.Handler).ClientInitialize = &schema.InitializeRequestParams{ProtocolVersion: "2025-11-25"}
-	base, _ := json.Marshal(service.Registry().ListRegisteredTools())
+	base, _ := service.Registry().ToolRegistry.Get("DynamicCatalog")
+	before, _ := json.Marshal(base.Metadata)
 	for _, subject := range []string{"reader", "admin", "reader"} {
 		ctx := context.WithValue(t.Context(), authorization.TokenKey, &authorization.Token{Token: key.Sign(t, subject, time.Now().Add(time.Hour))})
 		list, rpcErr := handler.ListTools(ctx, nil)
 		if rpcErr != nil {
 			t.Fatal(rpcErr)
 		}
-		if len(list.Tools) != 1 || list.TtlMs != 0 {
+		if len(list.Tools) != 2 || list.TtlMs != 0 {
 			t.Fatalf("list=%+v", list)
 		}
 		tool := list.Tools[0]
+		if tool.Name != "DynamicCatalog" {
+			t.Fatalf("unexpected tool %q", tool.Name)
+		}
+		lookup := &schema.CallToolRequest{Params: schema.CallToolRequestParams{Name: mcp.DescribeToolName, Arguments: map[string]any{"name": tool.Name}}}
+		described, rpcErr := handler.CallTool(ctx, &jsonrpc.TypedRequest[*schema.CallToolRequest]{Request: lookup})
+		if rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		content := described.StructuredContent.(map[string]any)
+		got, _ := json.Marshal(content["tools"])
+		want, _ := json.Marshal([]schema.Tool{tool})
+		var wantJSON any
+		if err := json.Unmarshal(want, &wantJSON); err != nil {
+			t.Fatal(err)
+		}
+		canonical, _ := json.Marshal(wantJSON)
+		if string(got) != string(canonical) {
+			t.Fatalf("exact tool differs from tools/list for %s", subject)
+		}
+
 		bodySchema, _ := json.Marshal(tool.InputSchema.Properties["body"])
 		if strings.Contains(string(bodySchema), `"Has"`) || strings.Contains(string(bodySchema), `"has"`) {
 			t.Fatal("presence marker exposed")
@@ -203,8 +224,8 @@ func TestToolsListUsesVerifiedCallerContractWithoutMutatingCatalog(t *testing.T)
 	if _, err := handler.ListTools(t.Context(), nil); err == nil {
 		t.Fatal("cached schema bypassed credential binding")
 	}
-	after, _ := json.Marshal(service.Registry().ListRegisteredTools())
-	if string(base) != string(after) || calls != 0 {
+	after, _ := json.Marshal(base.Metadata)
+	if string(before) != string(after) || calls != 0 {
 		t.Fatal("catalog mutated or business executed")
 	}
 	for _, subject := range []string{"reader", "admin"} {

@@ -199,7 +199,7 @@ func (s *source) buildIndexed(snapshot *bootstrapindex.Snapshot, materializer bo
 	}
 	sort.Slice(built.Preload, func(i, j int) bool { return built.Preload[i].String() < built.Preload[j].String() })
 	if s.config.MCP != nil {
-		built.MCP = mcp.Config{Authorization: s.config.MCP.Authorization, Folders: s.config.MCP.Folders, StrictArguments: s.config.MCP.StrictArguments}
+		built.MCP = mcp.Config{EnableDescribeTool: s.config.MCP.EnableDescribeTool, Authorization: s.config.MCP.Authorization, Folders: s.config.MCP.Folders, StrictArguments: s.config.MCP.StrictArguments}
 	}
 	built.MCP.LinkedArtifact, built.MCP.RequireComponentBinding, built.MCP.ToolMetadata = s.linkedArtifact, s.requireComponentBinding, s.toolMetadata
 	if s.logger != nil {
@@ -366,7 +366,7 @@ func (s *source) compileEager(ctx context.Context, types *typecatalog.Catalog) (
 		built.RuntimeOptions = append(built.RuntimeOptions, druntime.WithApplicationProviders(s.providers...))
 	}
 	if s.config.MCP != nil {
-		built.MCP = mcp.Config{Authorization: s.config.MCP.Authorization, Folders: s.config.MCP.Folders, StrictArguments: s.config.MCP.StrictArguments}
+		built.MCP = mcp.Config{EnableDescribeTool: s.config.MCP.EnableDescribeTool, Authorization: s.config.MCP.Authorization, Folders: s.config.MCP.Folders, StrictArguments: s.config.MCP.StrictArguments}
 	}
 	built.MCP.LinkedArtifact, built.MCP.RequireComponentBinding, built.MCP.ToolMetadata = s.linkedArtifact, s.requireComponentBinding, s.toolMetadata
 	built.HTTP.StaticContent = append([]*spec.StaticContent(nil), s.http.StaticContent...)
