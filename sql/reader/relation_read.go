@@ -14,6 +14,7 @@ import (
 	"github.com/viant/sqlx/io/read/cache"
 	xhandler "github.com/viant/xdatly/handler"
 	xreader "github.com/viant/xdatly/reader"
+	xstate "github.com/viant/xdatly/state"
 )
 
 type relationRead struct {
@@ -148,12 +149,19 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	if err != nil {
 		return err
 	}
+	selector := r.selector.forView(view)
+	_, deferWindow := r.session.relationWindows[view]
+	querySelector := selector
+	if deferWindow {
+		querySelector = rsql.NonWindowSelector(selector)
+		querySelector.OrderBy = ""
+	}
 	options := []rsql.BuilderOption{
 		rsql.WithBuilderForUpdate(lockRows),
 		rsql.WithBuilderView(view), rsql.WithBuilderSelectorPresentation(r.session.selectorPresentation[view]),
 		rsql.WithBuilderCriteriaCompiler(r.plan.Criteria),
-		rsql.WithBuilderSelector(r.selector.forView(view)),
-		rsql.WithBuilderProjection(relationProjection(view, r.selector.forView(view), r.child.Relation(), r.session.fieldSelection)),
+		rsql.WithBuilderSelector(querySelector),
+		rsql.WithBuilderProjection(relationProjection(view, selector, r.child.Relation(), r.session.fieldSelection)),
 		rsql.WithBuilderResponseFields(r.session.responseFields[view]),
 		rsql.WithBuilderInput(r.input.Elem()),
 		rsql.WithBuilderParameterResolver(r.session.Parameters),
@@ -165,7 +173,7 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	}
 	// Composite selection and pagination share one tuple matcher for SQL,
 	// lazy replay and scalar warmed groups, including a single parent.
-	if r.readAll || r.parentCount > 1 || len(composite) > 0 {
+	if deferWindow || r.readAll || r.parentCount > 1 || len(composite) > 0 {
 		options = append(options, rsql.WithBuilderExcludePagination(true))
 	}
 	if len(composite) > 0 {
@@ -187,7 +195,7 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	// The matcher describes that exact query plus the original per-parent
 	// window; it must not reinterpret an unevaluated conditional SQL source.
 	matcherOptions := append([]rsql.BuilderOption(nil), options...)
-	matcherSelector := r.selector.forView(view).Clone()
+	matcherSelector := querySelector.Clone()
 	if matcherSelector != nil {
 		matcherSelector.OrderBy = ""
 	}
@@ -196,10 +204,10 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	if err != nil {
 		return fmt.Errorf("build relation cache matcher for %s: %w", view.Spec.Name, err)
 	}
-	if err := r.applyWarmupMatcher(r.ctx, query, matcher, columns); err != nil {
+	if err := r.applyWarmupMatcher(r.ctx, query, matcher, columns, querySelector); err != nil {
 		return fmt.Errorf("build relation warmup matcher for %s: %w", view.Spec.Name, err)
 	}
-	if !r.readAll && r.parentCount <= 1 && len(composite) == 0 {
+	if deferWindow || !r.readAll && r.parentCount <= 1 && len(composite) == 0 {
 		matcher.Offset = 0
 		matcher.Limit = 0
 	}
@@ -215,7 +223,7 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	return scan.query(r.ctx, rowQuery{collector: r.child, db: r.connection.DB, tx: r.connection.Tx, query: query, visit: visitor.Visit, read: r.read, id: r.child.Id, parent: parent})
 }
 
-func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *cache.ParmetrizedQuery, columns []string) error {
+func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *cache.ParmetrizedQuery, columns []string, requestedSelector *xstate.Selector) error {
 	if r == nil || r.session == nil || r.plan == nil || matcher == nil {
 		return nil
 	}
@@ -234,7 +242,6 @@ func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *c
 	if settings == nil {
 		return nil
 	}
-	requestedSelector := r.selector.forView(view)
 	projection := relationProjection(view, requestedSelector, r.child.Relation(), r.session.fieldSelection)
 	selector := canonicalWarmupSelector(requestedSelector, settings.FieldNames)
 	identity, err := rsql.NewBuilder().CacheSQL(ctx,

@@ -23,6 +23,7 @@ import (
 // of view-scoped behavior on every read.
 type ViewPlan struct {
 	responseMembership *dsql.ProjectionMembership
+	windowOrderFields  map[string][]int
 	View               *data.View
 	Template           sqltemplate.Evaluator
 	Criteria           *criteria.Compiler
@@ -84,6 +85,9 @@ func NewPlan(config PlanConfig) (*Plan, error) {
 		return nil, err
 	}
 	if root != nil {
+		if policy := root.View.Spec.Selector; policy != nil && policy.WindowAfterRelation {
+			return nil, fmt.Errorf("selector window after relation applies only to child views")
+		}
 		if err := validateViewPlans(root, map[*ViewPlan]uint8{}); err != nil {
 			return nil, err
 		}
@@ -171,10 +175,15 @@ func assembleViewPlan(view *data.View, config PlanConfig, planned map[*data.View
 		result.Collector = config.Collection.View(view)
 	}
 	planned[view] = result
-	if view.Spec.Source != nil && (view.Spec.Selector == nil || view.Spec.Selector.AllowFields || view.Spec.Selector.FieldSelection == spec.FieldSelectionOutputOnly) {
+	if view.Spec.Source != nil && (view.Spec.Selector == nil || view.Spec.Selector.AllowFields || view.Spec.Selector.FieldSelection == spec.FieldSelectionOutputOnly || view.Spec.Selector.WindowAfterRelation) {
 		// Checked membership is an optimization, never an admission rule for
 		// dynamic SQL. Ineligible sources remain the evaluated builder's owner.
 		result.responseMembership, _ = (dsql.SelectorProjection{SQL: view.Spec.Source.SQL, View: view}).PrepareMembership()
+	}
+	if policy := view.Spec.Selector; policy != nil && policy.WindowAfterRelation {
+		if err := result.compileRelationWindow(); err != nil {
+			return nil, err
+		}
 	}
 	for _, relation := range view.Relations {
 		if relation == nil || relation.Of == nil || relation.Of.View == nil {
@@ -241,6 +250,11 @@ func validateViewPlans(view *ViewPlan, visited map[*ViewPlan]uint8) error {
 		if relation.Relation.IsOutput() && relation.Target.Partitioner != nil {
 			if _, ok := relation.Target.Partitioner.(xreader.ReducerProvider); !ok {
 				return fmt.Errorf("partitioned output relation %s requires a reducer", viewPlanName(relation.Target.View))
+			}
+		}
+		if policy := relation.Target.View.Spec.Selector; policy != nil && policy.WindowAfterRelation {
+			if err := view.validateRelationWindowHolder(relation.Relation); err != nil {
+				return err
 			}
 		}
 		if err := validateViewPlans(relation.Target, visited); err != nil {

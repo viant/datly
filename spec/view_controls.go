@@ -33,6 +33,7 @@ const (
 	ViewControlConcurrency                = "relational_concurrency"
 	ViewControlEntityHooks                = "lifecycle_type"
 	ViewControlSelectorFieldSelection     = "selector_field_selection"
+	ViewControlSelectorRelationWindow     = "selector_window_after_relation"
 	ViewControlSelectorFields             = "selector_fields"
 	ViewControlSelectorOrderBy            = "selector_order_by"
 	ViewControlSelectorCriteria           = "selector_criteria"

@@ -543,6 +543,7 @@ the entire projection.
 | null/grouping | allow_nulls(alias), groupable(alias), grouping_enabled(alias) |
 | order allowlist | allowed_order_by_columns(alias,'column,alias:column,...') |
 | order tie-breaker | selector_order_tie_breaker(alias,'whenOutput:tieBreakerOutput') |
+| relation output window | selector_window_after_relation(alias,true); opt-in MCP order and pagination on unbounded to-many child views after relation hooks |
 | cardinality | cardinality(alias,'One'|'Many') |
 | self relation | self_ref(alias,'Holder','ChildKey','ParentKey') |
 | row type/file | type(alias,'GoType'[, 'GoHolder']), dest(alias,'file.go'); the holder override applies only to a related view |

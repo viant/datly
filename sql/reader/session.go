@@ -13,6 +13,7 @@ import (
 	"github.com/viant/datly/data"
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
+	"github.com/viant/datly/sql/reader/collector"
 	"github.com/viant/datly/sql/reader/readmeta"
 	"github.com/viant/sqlx"
 	sqlxread "github.com/viant/sqlx/io/read"
@@ -37,6 +38,7 @@ type Session struct {
 	selectorOutputRoot   *dexec.SelectorOutputRoot
 	publicOutputIndexes  [][]int
 	relationSelection    *relationSelection
+	relationWindows      map[*data.View]collector.RelationWindow
 	omittedOutput        string
 	consumer             *xh.RowConsumer
 	metricScope          string

@@ -13,6 +13,9 @@ type Selector struct {
 	// FieldSelection controls whether request Fields project SQL or only output.
 	// Columns remain trusted read controls in either mode.
 	FieldSelection FieldSelectionMode `json:"fieldSelection,omitempty"`
+	// WindowAfterRelation applies MCP child ordering and pagination after the
+	// complete relation has been processed by application hooks.
+	WindowAfterRelation bool `json:"windowAfterRelation,omitempty"`
 	// Specified distinguishes authored permissions (including false) from
 	// defaults inferred from query-selector bindings. Use SetPermission to author.
 	Specified     []SelectorProperty   `json:"specified,omitempty"`

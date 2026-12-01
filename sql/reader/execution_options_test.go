@@ -62,6 +62,6 @@ func TestHintedRootAndRelationSkipWarmupIdentityPreparation(t *testing.T) {
 	require.NoError(t, (rootCacheMatcher{session: session, query: query}).apply(context.Background(), connection))
 	relation := &relationRead{session: session, plan: &ViewPlan{View: view}, connection: connection}
 	matcher := &cache.ParmetrizedQuery{SQL: query.SQL}
-	require.NoError(t, relation.applyWarmupMatcher(context.Background(), query, matcher, []string{"id"}))
+	require.NoError(t, relation.applyWarmupMatcher(context.Background(), query, matcher, []string{"id"}, nil))
 	require.Empty(t, matcher.IdentitySQL)
 }

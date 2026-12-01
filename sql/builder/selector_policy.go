@@ -121,6 +121,42 @@ func applyMatcherWindow(query *cache.ParmetrizedQuery, controls *spec.ViewContro
 	}
 }
 
+// RelationWindow resolves the numeric controls with the same rules used by
+// query and cache windows. The query builder owns the SQL ordering separately.
+func RelationWindow(view *data.View, selector *xstate.Selector) (limit, offset int, err error) {
+	policy := view.Spec.Selector
+	var base *spec.ViewControls
+	if view.Spec.Source != nil {
+		base = view.Spec.Source.Controls
+	}
+	numeric := &xstate.Selector{Limit: selector.Limit, Offset: selector.Offset, Page: selector.Page}
+	controls, err := (selectorResolver{policy: policy}).controls(base, numeric, false)
+	if err != nil || controls == nil {
+		return 0, 0, err
+	}
+	if controls.Limit != nil {
+		limit = *controls.Limit
+	}
+	if controls.Offset != nil {
+		offset = *controls.Offset
+	}
+	return limit, offset, nil
+}
+
+// RelationOrder resolves each requested term through the native order policy.
+// It does not change the SQL that supplies input to relation hooks.
+func RelationOrder(view *data.View, source string, presentation []data.SelectorField, membership *dsql.ProjectionMembership, visit func(string, bool) error) error {
+	if !view.Spec.Selector.AllowOrderBy {
+		return invalidOrdering("selector order by is not allowed")
+	}
+	resolver := selectorResolver{
+		view: view, policy: view.Spec.Selector, selectorPresentation: presentation,
+		sqlText: view.Spec.Source.SQL, orderMembership: membership, visitOrder: visit,
+	}
+	_, err := resolver.orderBy(source)
+	return err
+}
+
 type selectorResolver struct {
 	selectorPresentation []data.SelectorField
 	staticProjection     *dsql.StaticProjectionSelection
@@ -133,6 +169,8 @@ type selectorResolver struct {
 	policy               *spec.Selector
 	sqlText              string
 	templateOrder        *templateOrdering
+	orderMembership      *dsql.ProjectionMembership
+	visitOrder           func(column string, descending bool) error
 }
 
 func (r selectorResolver) controls(base *spec.ViewControls, input *xstate.Selector, excludePagination bool) (*spec.ViewControls, error) {
@@ -246,6 +284,12 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 		if len(r.ordinalReference) > 0 {
 			return "", invalidOrdering("static companion projection does not support inherited ordinal references")
 		}
+	} else if r.orderMembership != nil {
+		projected, err = r.orderMembership.Columns(nil)
+		if err != nil {
+			return "", err
+		}
+		ordered = projected
 	} else {
 		projected, err = projection.Columns(nil)
 		if err != nil {
@@ -317,6 +361,9 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 				return "", invalidOrdering("ambiguous order by field %q", name)
 			}
 			if matched == nil {
+				if r.visitOrder != nil {
+					return "", invalidOrdering("relation order by field %q is not a projected output", name)
+				}
 				target, authorized, err := r.qualifiedOrderTarget(name)
 				if err != nil {
 					return "", invalidOrdering("%s", err)
@@ -348,6 +395,11 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 			}
 			tiePresent = tiePresent || matched.MatchesOutput(string(tieBreaker.Column))
 		}
+		if r.visitOrder != nil {
+			if err := r.visitOrder(matched.OutputName(), direction == "DESC"); err != nil {
+				return "", invalidOrdering("%s", err)
+			}
+		}
 		if direction != "" {
 			name += " " + direction
 		}
@@ -365,6 +417,11 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 		}
 		if r.templateOrder != nil && r.templateOrder.tieBreaker == tieBreaker && r.templateOrder.tieDirection != "" {
 			tieDirection = r.templateOrder.tieDirection
+		}
+		if r.visitOrder != nil {
+			if err := r.visitOrder(column.OutputName(), tieDirection == "DESC"); err != nil {
+				return "", invalidOrdering("%s", err)
+			}
 		}
 		if tieDirection != "" {
 			name += " " + tieDirection

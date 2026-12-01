@@ -92,6 +92,16 @@ retains the complete read workload even for a small response. Explicit trusted
 keeps its independently authored mode and selectors; the mode does not mutate
 request values or shared view policy.
 
+For an unbounded, to-many child read whose parent derives values from all
+authorized children, `selector_window_after_relation(child,true)` applies
+explicit MCP order, page, offset and limit after the relation hooks complete.
+The existing child query and default hook ordering supply the complete graph.
+REST keeps its query-phase selector behavior. The existing whitelist governs
+explicit ordering and must name projected integer fields. Null sorts first in
+ascending order. With no ordering request, paging follows the order left by
+the lifecycle hook. Use output-only selection when projected fields also feed
+the lifecycle calculation.
+
 ## Formats and their bounded representations
 
 Datly v1 uses Structology’s `encoding/csv` codec for CSV, including standard

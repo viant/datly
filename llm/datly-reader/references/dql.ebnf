@@ -141,8 +141,9 @@ outer_sql_expression = ? expression accepted by SQLparser and outer projection
 (* Rich CAST, tag, internal and invariant address named outer views, not inner aliases.
    Inner CAST(expr AS database_type) is SQL, not a Go type annotation. *)
 
-view_control = named_binding_control | numeric_control | flag_control
+view_control = named_binding_control | numeric_control | flag_control | relation_window
              | string_control | row_type | row_lock_control | self_reference | partitioner ;
+relation_window = "selector_window_after_relation", "(", view_name, ",", ("true" | "false"), ")" ;
 named_binding_control = ("use_connector" | "use_cache" | "cache_warmup"),
                         "(", view_name, ",", (string | identifier), ")" ;
 numeric_control = ("set_limit" | "batch_size" | "batch_concurrency"

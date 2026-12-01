@@ -3,11 +3,13 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/viant/datly/bootstrap"
+	gateway "github.com/viant/datly/gateway/http"
 	"github.com/viant/datly/internal/testharness/sqlite"
 	"github.com/viant/datly/mcp"
 	druntime "github.com/viant/datly/runtime"
@@ -39,13 +41,22 @@ type caseFormatChild struct {
 type caseFormatParent struct {
 	ID              int `sqlx:"id"`
 	SampleSeen_1Day int `sqlx:"sample_seen_1_day"`
+	ChildCount      int `sqlx:"-" json:"childCount"`
 	Children        []*caseFormatChild
 }
+
+func (p *caseFormatParent) OnRelation(context.Context) { p.ChildCount = len(p.Children) }
+
 type caseFormatRelationOutput struct {
 	Data []*caseFormatParent `parameter:",kind=output,in=view"`
 }
 
 func TestExposureCaseFormatRootChildSelectorValues(t *testing.T) {
+	t.Run("query phase", func(t *testing.T) { testExposureCaseFormatRootChildSelectorValues(t, false) })
+	t.Run("after relation", func(t *testing.T) { testExposureCaseFormatRootChildSelectorValues(t, true) })
+}
+
+func testExposureCaseFormatRootChildSelectorValues(t *testing.T, afterRelation bool) {
 	ctx := context.Background()
 	db := sqlite.New(t)
 	require.NoError(t, db.ExecStatements(ctx,
@@ -57,6 +68,10 @@ func TestExposureCaseFormatRootChildSelectorValues(t *testing.T) {
 		return &spec.Selector{AllowFields: true, AllowOrderBy: true, AllowCriteria: true, AllowLimit: true, AllowOffset: true, AllowPage: true, DefaultOrder: "id ASC", Orderable: []spec.FieldPath{"id", "sample_seen_1_day"}, Filterable: []spec.FieldPath{"SampleSeen_1Day"}}
 	}
 	child := &spec.View{Name: "children", Selector: policy(), Source: &spec.ViewSource{SQL: "SELECT id,parent_id,sample_seen_1_day FROM children"}}
+	if afterRelation {
+		child.Selector.WindowAfterRelation = true
+		child.Selector.NoLimit = true
+	}
 	root := &spec.View{Name: "parents", Selector: policy(), Source: &spec.ViewSource{SQL: "SELECT id,sample_seen_1_day FROM parents"}, Relations: []*spec.Relation{{Name: "Children", Holder: "Children", Cardinality: spec.CardinalityMany, View: child, On: []*spec.RelationLink{{ParentColumn: "id", ChildColumn: "parent_id"}}}}}
 	component := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Name: "CaseFormatRelations"}, RootView: root, Routes: []*spec.Route{{Method: "GET", Path: "/case-format-relations", MCP: []*spec.MCPExposure{{Kind: spec.MCPExposureTool, Name: "CaseFormatRelations"}}}}}
 	artifact, err := bootstrap.BuildArtifact(bootstrap.ArtifactInput{Component: component, InputType: reflect.TypeFor[caseFormatRelationInput](), OutputType: reflect.TypeFor[caseFormatRelationOutput](), DirectViewField: "Data"})
@@ -100,4 +115,41 @@ func TestExposureCaseFormatRootChildSelectorValues(t *testing.T) {
 			require.JSONEq(t, tc.expected, string(body))
 		})
 	}
+
+	t.Run("child count and page", func(t *testing.T) {
+		args := map[string]any{
+			"fields": []string{"childCount", "children"}, "childFields": []string{"id"},
+			"childLimit": 1, "childPage": 2, "childOrderBy": "id:desc",
+		}
+		result, rpcErr := tool.Handler(ctx, &schema.CallToolRequest{Method: schema.MethodToolsCall, Params: schema.CallToolRequestParams{Name: "CaseFormatRelations", Arguments: args}})
+		require.Nil(t, rpcErr)
+		require.False(t, result.IsError != nil && *result.IsError)
+		body, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		var output caseFormatRelationOutput
+		require.NoError(t, json.Unmarshal(body, &output))
+		require.Len(t, output.Data, 3)
+		count := 1
+		if afterRelation {
+			count = 2
+		}
+		for i, row := range output.Data {
+			require.Equal(t, count, row.ChildCount)
+			require.Len(t, row.Children, 1)
+			require.Equal(t, (i+1)*10+1, row.Children[0].ID)
+		}
+
+		recorder := httptest.NewRecorder()
+		gateway.NewHandler(runtime, nil, "test").ServeHTTP(recorder, httptest.NewRequest("GET",
+			"/case-format-relations?child.limit=1&child.page=2&child.sort=id%3Adesc", nil))
+		require.Equal(t, 200, recorder.Code)
+		var rest caseFormatRelationOutput
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &rest))
+		require.Len(t, rest.Data, 3)
+		for i, row := range rest.Data {
+			require.Equal(t, 1, row.ChildCount)
+			require.Len(t, row.Children, 1)
+			require.Equal(t, (i+1)*10+1, row.Children[0].ID)
+		}
+	})
 }

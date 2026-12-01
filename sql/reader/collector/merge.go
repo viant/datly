@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync"
 
+	"github.com/viant/datly/data"
 	"github.com/viant/datly/spec"
 	xhandler "github.com/viant/xdatly/handler"
 	"github.com/viant/xunsafe"
@@ -72,12 +73,26 @@ func (r *Collector) RebindToParent() error {
 // RunOnRelation walks the collector tree and invokes the OnRelation hook on
 // every materialized value that implements onRelationer.
 func (r *Collector) RunOnRelation(ctx context.Context) error {
+	return r.RunOnRelationWithWindows(ctx, nil)
+}
+
+// RunOnRelationWithWindows presents selected child slices after the complete
+// relation graph has been provided to all row lifecycle hooks.
+func (r *Collector) RunOnRelationWithWindows(ctx context.Context, windows map[*data.View]RelationWindow) error {
 	var snapshot *hookTopology
-	if r.provenance && r.hasRelationHooks() {
+	if r.provenance && (len(windows) > 0 || r.hasRelationHooks()) {
 		snapshot = r.captureHookTopology()
 	}
 	if err := r.runOnRelation(ctx, snapshot); err != nil {
 		return err
+	}
+	if len(windows) > 0 {
+		if err := r.applyRelationWindows(ctx, windows); err != nil {
+			return err
+		}
+		if snapshot != nil {
+			snapshot.called.Store(true)
+		}
 	}
 	r.reconcileHookTopology(snapshot)
 	return nil

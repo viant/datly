@@ -18,6 +18,12 @@ func (v *View) applySelectorOption(key, value string) (bool, error) {
 			return true, err
 		}
 		v.ensureSelector().FieldSelection = mode
+	case "selectorwindowafterrelation":
+		parsed, err := parseBool(key, value)
+		if err != nil {
+			return true, err
+		}
+		v.ensureSelector().WindowAfterRelation = parsed
 	case "selectornamespace":
 		v.ensureSelector().Namespace = value
 	case "selectorprojection", "selectororderby", "selectorcriteria", "selectorlimit", "selectoroffset", "selectorpage":

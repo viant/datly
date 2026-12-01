@@ -83,6 +83,9 @@ func (s *Service) Read(ctx context.Context, session *Session, input any, binder 
 	if err != nil {
 		return nil, err
 	}
+	if err = session.prepareRelationWindows(ctx, selectors); err != nil {
+		return nil, err
+	}
 	actual, err := s.readBound(ctx, session, value, binder, selectors)
 	var unknown *dsql.UnknownProjectionColumnError
 	if err != session.selectorFailure && errors.As(err, &unknown) {
@@ -242,7 +245,7 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 		if err := rootCollector.AssembleTrees(); err != nil {
 			return nil, err
 		}
-		if err := rootCollector.RunOnRelation(ctx); err != nil {
+		if err := rootCollector.RunOnRelationWithWindows(ctx, session.relationWindows); err != nil {
 			return nil, err
 		}
 		if session.Artifact.DirectOutput {

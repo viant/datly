@@ -77,7 +77,7 @@ func parseViewDirective(item *query.Item) (viewDirective, bool, error) {
 		spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
 		spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage,
 		spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorOrderTieBreaker, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
-		spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection:
+		spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection, spec.ViewControlSelectorRelationWindow:
 	default:
 		return viewDirective{}, false, nil
 	}
@@ -204,7 +204,7 @@ func containsViewDirective(source node.Node) bool {
 			spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
 			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage,
 			spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorOrderTieBreaker, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
-			spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection:
+			spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection, spec.ViewControlSelectorRelationWindow:
 			return true
 		}
 		return false
@@ -332,7 +332,8 @@ func viewDirectiveValue(name string, argument int, source node.Node) (string, bo
 		switch name {
 		case spec.ViewControlUseConnector, spec.ViewControlUseCache, spec.ViewControlCacheWarmup:
 		case spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
-			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset:
+			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
+			spec.ViewControlSelectorRelationWindow:
 			if !strings.EqualFold(actual.Name, "true") && !strings.EqualFold(actual.Name, "false") {
 				return "", false
 			}
@@ -532,7 +533,8 @@ func applyViewDirectives(root *spec.View, directives []viewDirective) error {
 			}
 			relation.MatchStrategy = spec.MatchStrategy(directive.value)
 		case spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
-			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset:
+			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
+			spec.ViewControlSelectorRelationWindow:
 			if target.Selector == nil {
 				target.Selector = &spec.Selector{}
 			}
@@ -555,6 +557,8 @@ func applyViewDirectives(root *spec.View, directives []viewDirective) error {
 				target.Selector.NoLimit = value
 			case spec.ViewControlSelectorRequireLimitForOffset:
 				target.Selector.RequireLimitForOffset = value
+			case spec.ViewControlSelectorRelationWindow:
+				target.Selector.WindowAfterRelation = value
 			}
 			if property != "" {
 				if err := target.Selector.SetPermission(property, value); err != nil {
@@ -594,7 +598,8 @@ func applyViewDirectives(root *spec.View, directives []viewDirective) error {
 func selectorBooleanDirective(name string) bool {
 	switch name {
 	case spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
-		spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset:
+		spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
+		spec.ViewControlSelectorRelationWindow:
 		return true
 	default:
 		return false

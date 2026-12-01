@@ -142,6 +142,9 @@ func (v View) Value() (string, error) {
 		if err := appendPair("selectorFieldSelection", string(v.Selector.FieldSelection)); err != nil {
 			return "", err
 		}
+		if v.Selector.WindowAfterRelation {
+			values = append(values, "selectorWindowAfterRelation=true")
+		}
 		if err := appendPair("selectorNamespace", v.Selector.Namespace); err != nil {
 			return "", err
 		}
