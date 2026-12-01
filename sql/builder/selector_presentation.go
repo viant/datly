@@ -20,12 +20,19 @@ func WithBuilderSelectorPresentation(fields []data.SelectorField) BuilderOption 
 }
 
 func presentedOrderName(fields []data.SelectorField, name string) string {
-	for _, field := range fields {
-		if (dsql.ProjectionNames{field.PublicName}).Matches(name) {
-			return field.GoName
-		}
+	if field := presentedOrderField(fields, name); field != nil {
+		return field.GoName
 	}
 	return name
+}
+
+func presentedOrderField(fields []data.SelectorField, name string) *data.SelectorField {
+	for i := range fields {
+		if (dsql.ProjectionNames{fields[i].PublicName}).Matches(name) {
+			return &fields[i]
+		}
+	}
+	return nil
 }
 
 // addPresentedCriteriaAliases runs after native Filterable policy restriction.

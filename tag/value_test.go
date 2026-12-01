@@ -130,7 +130,8 @@ func TestViewValueRoundTripsCanonicalOptions(t *testing.T) {
 		Selector: &spec.Selector{Namespace: "i", AllowFields: true, AllowOrderBy: true, NoLimit: true,
 			DefaultOrder: "created_at DESC", DefaultLimit: 100,
 			Filterable: []spec.FieldPath{"ID"}, Orderable: []spec.FieldPath{"CREATED_AT"},
-			OrderAliases: map[string]spec.FieldPath{"created": "CREATED_AT"}},
+			OrderAliases:    map[string]spec.FieldPath{"created": "CREATED_AT"},
+			OrderTieBreaker: &spec.OrderTieBreaker{WhenColumn: "CREATED_AT", Column: "ID"}},
 	}
 	value, err := source.Value()
 	if err != nil {
@@ -147,7 +148,8 @@ func TestViewValueRoundTripsCanonicalOptions(t *testing.T) {
 		actual.AllowNulls == nil || !*actual.AllowNulls ||
 		actual.Groupable == nil || *actual.Groupable || actual.Selector == nil ||
 		actual.Selector.DefaultOrder != source.Selector.DefaultOrder || actual.Selector.DefaultLimit != 100 || !actual.Selector.NoLimit ||
-		len(actual.Selector.Orderable) != 1 || actual.Selector.OrderAliases["created"] != "CREATED_AT" {
+		len(actual.Selector.Orderable) != 1 || actual.Selector.OrderAliases["created"] != "CREATED_AT" ||
+		actual.Selector.OrderTieBreaker == nil || *actual.Selector.OrderTieBreaker != *source.Selector.OrderTieBreaker {
 		t.Fatalf("round trip = %+v\n%s", actual, value)
 	}
 }

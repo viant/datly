@@ -10,6 +10,7 @@ import (
 
 	"github.com/viant/datly/constant"
 	"github.com/viant/datly/constant/identifier"
+	"github.com/viant/datly/internal/sqlanalysis"
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
 	"github.com/viant/sqlparser"
@@ -86,6 +87,19 @@ func authoredDiscoveryTable(source *spec.ViewSource, input *TemplateInput, auxil
 	table := directSourceTable(analysis)
 	if auxiliary {
 		table = explicitAuxiliarySource(analysis)
+	} else if table == "" && sqltext.Token("#if").Contains(analysis) {
+		// A conditional expression can obscure otherwise identical FROM
+		// lineage. Keep the authored table only when every branch proves it.
+		variants, variantErr := sqlanalysis.ConditionalSQL(analysis)
+		if variantErr == nil && len(variants) > 1 {
+			table = directSourceTable(variants[0])
+			for _, variant := range variants[1:] {
+				if !strings.EqualFold(table, directSourceTable(variant)) {
+					table = ""
+					break
+				}
+			}
+		}
 	}
 	return restore.Replace(table), nil
 }

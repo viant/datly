@@ -31,9 +31,19 @@ type Selector struct {
 	Orderable     []FieldPath          `json:"orderable,omitempty"`
 	OrderAliases  map[string]FieldPath `json:"orderAliases,omitempty"`
 
+	OrderTieBreaker *OrderTieBreaker `json:"orderTieBreaker,omitempty"`
+
 	// RequireLimitForOffset requires a positive explicit limit for an offset
 	// when the request has no page selector.
 	RequireLimitForOffset bool `json:"requireLimitForOffset,omitempty"`
+}
+
+// OrderTieBreaker appends Column in the direction used for WhenColumn when
+// the order includes WhenColumn and does not already include Column.
+// Both names identify projected output fields.
+type OrderTieBreaker struct {
+	WhenColumn FieldPath `json:"whenColumn"`
+	Column     FieldPath `json:"column"`
 }
 
 // SQLMethod permits one named SQL function in client criteria. Argument types

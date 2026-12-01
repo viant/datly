@@ -180,6 +180,11 @@ func (v View) Value() (string, error) {
 		if err := appendPair("selectorDefaultOrder", v.Selector.DefaultOrder); err != nil {
 			return "", err
 		}
+		if tie := v.Selector.OrderTieBreaker; tie != nil {
+			if err := appendPair("selectorOrderTieBreaker", string(tie.WhenColumn)+":"+string(tie.Column)); err != nil {
+				return "", err
+			}
+		}
 		if v.Selector.DefaultLimit > 0 {
 			values = append(values, "selectorDefaultLimit="+strconv.Itoa(v.Selector.DefaultLimit))
 		}

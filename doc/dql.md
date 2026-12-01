@@ -631,6 +631,7 @@ the entire projection.
 | ordering/limit | order_by(alias,'expression'), set_limit(alias,integer) |
 | null/grouping | allow_nulls(alias), groupable(alias), grouping_enabled(alias) |
 | order allowlist | allowed_order_by_columns(alias,'column,alias:column,...') |
+| order tie-breaker | selector_order_tie_breaker(alias,'whenOutput:tieBreakerOutput') |
 | cardinality | cardinality(alias,'One'|'Many') |
 | hook-populated relation | in_memory(alias); related view only |
 | self relation | self_ref(alias,'Holder','ChildKey','ParentKey') |

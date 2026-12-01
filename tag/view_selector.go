@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/viant/datly/spec"
+	"github.com/viant/sqlparser"
 	tagly "github.com/viant/tagly/tags"
 )
 
@@ -44,6 +45,12 @@ func (v *View) applySelectorOption(key, value string) (bool, error) {
 		return true, err
 	case "selectordefaultorder":
 		v.ensureSelector().DefaultOrder = value
+	case "selectorordertiebreaker":
+		tieBreaker, err := ParseOrderTieBreaker(value)
+		if err != nil {
+			return true, err
+		}
+		v.ensureSelector().OrderTieBreaker = tieBreaker
 	case "selectordefaultlimit":
 		parsed, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || parsed < 0 {
@@ -66,6 +73,20 @@ func (v *View) applySelectorOption(key, value string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// ParseOrderTieBreaker parses the same projected-field pair in DQL and Go tags.
+func ParseOrderTieBreaker(value string) (*spec.OrderTieBreaker, error) {
+	when, tie, ok := strings.Cut(value, ":")
+	if !ok {
+		return nil, fmt.Errorf("selector order tie-breaker requires when-column:tie-breaker-column")
+	}
+	whenParts, whenErr := sqlparser.TableIdentifierParts(strings.TrimSpace(when))
+	tieParts, tieErr := sqlparser.TableIdentifierParts(strings.TrimSpace(tie))
+	if whenErr != nil || tieErr != nil || len(whenParts) != 1 || len(tieParts) != 1 || strings.EqualFold(whenParts[0], tieParts[0]) {
+		return nil, fmt.Errorf("selector order tie-breaker requires two distinct projected output names")
+	}
+	return &spec.OrderTieBreaker{WhenColumn: spec.FieldPath(whenParts[0]), Column: spec.FieldPath(tieParts[0])}, nil
 }
 
 func (v *View) ensureSelector() *spec.Selector {

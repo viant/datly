@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	dexec "github.com/viant/datly/exec"
+	"github.com/viant/datly/internal/sqlanalysis"
+	dsql "github.com/viant/datly/sql"
 	"github.com/viant/datly/sql/fragment"
 	sqlmacro "github.com/viant/datly/sql/macro"
 	"github.com/viant/velty"
@@ -70,6 +72,8 @@ type Compiler struct {
 
 type compiled struct {
 	analysisSQL      string
+	orderProjection  string
+	orderVariants    []string
 	constants        *constantBindings
 	allowEmptyInput  bool
 	unsafeRegistered bool
@@ -195,7 +199,15 @@ func (c Compiler) Compile() (Evaluator, error) {
 	if predicateUsed {
 		predicateProgram = c.Predicate
 	}
-	return &compiled{analysisSQL: analysisSQL, constants: constants, allowEmptyInput: allowEmptyInput, unsafeRegistered: unsafeUsed || fullInput,
+	var orderProjection string
+	var orderVariants []string
+	if viewUsed && usesVariable(root.Statements(), "OrderByUses") {
+		orderProjection, orderVariants, err = prepareOrderProjection(analysisSQL)
+		if err != nil {
+			return nil, fmt.Errorf("analyze sort-only SQL projection: %w", err)
+		}
+	}
+	return &compiled{analysisSQL: analysisSQL, orderProjection: orderProjection, orderVariants: orderVariants, constants: constants, allowEmptyInput: allowEmptyInput, unsafeRegistered: unsafeUsed || fullInput,
 		exec:          exec,
 		newState:      newState,
 		inputType:     inputType,
@@ -203,6 +215,41 @@ func (c Compiler) Compile() (Evaluator, error) {
 		nullableTypes: nullableTypes,
 		predicate:     predicateProgram,
 	}, nil
+}
+
+func prepareOrderProjection(source string) (string, []string, error) {
+	variants, err := sqlanalysis.ConditionalSQL(source)
+	if err != nil {
+		return "", nil, err
+	}
+	var baseline string
+	var names []string
+	for _, variant := range variants {
+		query, err := sqlanalysis.SQL(variant, nil)
+		if err != nil {
+			return "", nil, err
+		}
+		columns, err := (dsql.SelectorProjection{SQL: query}).Columns(nil)
+		if err != nil {
+			return "", nil, err
+		}
+		if baseline == "" {
+			baseline = query
+			for _, column := range columns {
+				names = append(names, column.OutputName())
+			}
+			continue
+		}
+		if len(columns) != len(names) {
+			return "", nil, fmt.Errorf("sort-only branches must preserve SELECT columns")
+		}
+		for i, column := range columns {
+			if !(dsql.ProjectionNames{names[i]}).Matches(column.OutputName()) {
+				return "", nil, fmt.Errorf("sort-only branches must preserve SELECT column %d", i+1)
+			}
+		}
+	}
+	return baseline, variants, nil
 }
 
 func (c Compiler) defineVariables(planner *velty.Planner, inputType reflect.Type, used func(string) bool) ([]variableBinding, error) {
@@ -464,6 +511,15 @@ func variableValue(value reflect.Value) any {
 // AnalysisSQL is a detached, input-free source for structural analysis. Native
 // emission spans replace bound values with placeholders; this is never executed.
 func (c *compiled) AnalysisSQL() string { return c.analysisSQL }
+
+// OrderProjection is an analysis-only branch for selector ordinals. The
+// executable SELECT and its bindings are still evaluated per invocation.
+func (c *compiled) OrderProjection() string { return c.orderProjection }
+
+// OrderAnalysisSources supports compile-time identity checks across sort branches.
+func (c *compiled) OrderAnalysisSources() []string {
+	return append([]string(nil), c.orderVariants...)
+}
 
 // UsesPredicates distinguishes root template predicate usage from metadata
 // belonging only to a child view in the same component.

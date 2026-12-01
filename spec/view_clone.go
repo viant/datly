@@ -69,6 +69,10 @@ func (s *Selector) Clone() *Selector {
 		result.SQLMethods[i] = SQLMethod{Name: method.Name, Args: append([]string(nil), method.Args...)}
 	}
 	result.Orderable = append([]FieldPath(nil), s.Orderable...)
+	if s.OrderTieBreaker != nil {
+		tieBreaker := *s.OrderTieBreaker
+		result.OrderTieBreaker = &tieBreaker
+	}
 	if s.OrderAliases != nil {
 		result.OrderAliases = make(map[string]FieldPath, len(s.OrderAliases))
 		for key, value := range s.OrderAliases {

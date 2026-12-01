@@ -112,6 +112,7 @@ func (s *Service) nonWindowQuery(ctx context.Context, session *Session, input re
 		rsql.WithBuilderBinder(binder),
 		rsql.WithBuilderDialect(connection.Dialect), rsql.WithBuilderTransactionActive(connection.Tx != nil),
 		rsql.WithBuilderExcludePagination(true),
+		rsql.WithBuilderDerivedSource(),
 	)
 	if err != nil {
 		return nil, err

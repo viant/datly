@@ -40,6 +40,7 @@ const (
 	ViewControlSelectorOffset             = "selector_offset"
 	ViewControlSelectorPage               = "selector_page"
 	ViewControlSelectorDefaultOrder       = "selector_default_order"
+	ViewControlSelectorOrderTieBreaker    = "selector_order_tie_breaker"
 	ViewControlSelectorDefaultLimit       = "selector_default_limit"
 	ViewControlSelectorNoLimit            = "selector_no_limit"
 	ViewControlSelectorFilterable         = "selector_filterable"

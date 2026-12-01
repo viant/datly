@@ -150,7 +150,7 @@ numeric_control = ("set_limit" | "batch_size" | "batch_concurrency"
                   "(", view_name, ",", unsigned_integer, ")" ;
 flag_control = ("allow_nulls" | "groupable" | "grouping_enabled"
                | "publish_parent"), "(", view_name, ")" ;
-string_control = ("order_by" | "allowed_order_by_columns" | "cardinality"
+string_control = ("order_by" | "allowed_order_by_columns" | "selector_order_tie_breaker" | "cardinality"
                  | "dest" | "match_strategy" | "lifecycle_type"),
                  "(", view_name, ",", string, ")" ;
 row_type = "type", "(", view_name, ",", string, [",", string], ")" ;

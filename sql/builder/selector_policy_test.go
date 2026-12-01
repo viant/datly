@@ -13,6 +13,52 @@ import (
 	xstate "github.com/viant/xdatly/state"
 )
 
+func TestSelectorOrderTieBreaker(t *testing.T) {
+	const query = "SELECT value, event_id, created_at, label FROM events"
+	policy := &spec.Selector{
+		AllowOrderBy: true, AllowPage: true, DefaultLimit: 10,
+		Orderable: []spec.FieldPath{"value", "label"},
+		OrderAliases: map[string]spec.FieldPath{
+			"created": "created_at", "ev.created": "created_at",
+			"id": "event_id", "ev.id": "event_id",
+		},
+		OrderTieBreaker: &spec.OrderTieBreaker{WhenColumn: "created_at", Column: "event_id"},
+	}
+	for _, tc := range []struct{ name, order, want string }{
+		{"date descending", "created:desc", "created_at DESC, event_id DESC"},
+		{"date ascending with qualified alias", "ev.created:asc", "created_at ASC, event_id ASC"},
+		{"date with default direction", "created", "created_at, event_id"},
+		{"preserve requested opposite direction", "created:desc,ev.id:asc", "created_at DESC, event_id ASC"},
+		{"preserve requested position", "created:desc,2 asc", "created_at DESC, 2 ASC"},
+		{"preserve other secondary terms", "created:desc,label:asc", "created_at DESC, label ASC, event_id DESC"},
+		{"date by position", "3 desc", "3 DESC, event_id DESC"},
+		{"other sort", "value:asc", "value ASC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := selectorResolver{sqlText: query, policy: policy}
+			actual, err := resolver.orderBy(tc.order)
+			if err != nil || actual != tc.want {
+				t.Fatalf("orderBy(%q) = %q, %v; want %q", tc.order, actual, err, tc.want)
+			}
+		})
+	}
+	t.Run("tie-breaker cannot expand the allowlist", func(t *testing.T) {
+		restricted := policy.Clone()
+		delete(restricted.OrderAliases, "id")
+		delete(restricted.OrderAliases, "ev.id")
+		resolver := selectorResolver{sqlText: query, policy: restricted}
+		if _, err := resolver.orderBy("created:desc"); err == nil || !strings.Contains(err.Error(), "must be an allowed, unambiguous output") {
+			t.Fatalf("orderBy() error = %v", err)
+		}
+	})
+	t.Run("explicit invalid sort is still rejected", func(t *testing.T) {
+		resolver := selectorResolver{sqlText: query, policy: policy}
+		if _, err := resolver.orderBy("created:desc,unknown"); err == nil || !strings.Contains(err.Error(), "not in source projection") {
+			t.Fatalf("orderBy() error = %v", err)
+		}
+	})
+}
+
 func TestBuilder_SelectorPolicy(t *testing.T) {
 	type input struct{}
 	tests := []struct {

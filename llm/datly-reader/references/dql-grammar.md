@@ -439,6 +439,16 @@ cannot be bound twice to the same prepared view. Order aliases are explicit `all
 inferred SQL or wire-name conversions. Pagination, field selection and criteria
 are validated by the reader/compiler and SQL builder after declaration parsing.
 
+Use `$View.OrderByUses("column", "id ASC", false)` in an SQL template to conditionally
+compute a sort-only projection. Keep the same SELECT names in the same order
+in every branch. The existing selector validates the requested sort. The
+authored tie-breaker is appended after the requested terms when that output
+field is absent. An explicit sort on the tie-breaker keeps its direction. The parent query behind a derived
+summary evaluates the fallback branch and omits the matching sort, so the
+summary can count the filtered rows without evaluating the sort expression.
+Use `true` for the third argument to enable the expression only for a request
+with a native MCP invocation context.
+
 ### Predicate metadata and group references
 
 Syntax fragment; adapt within the [complete reader contract](dql-grammar.md#a-shared-view-structure-for-readers-and-writers).
@@ -532,6 +542,7 @@ the entire projection.
 | ordering/limit | order_by(alias,'expression'), set_limit(alias,integer) |
 | null/grouping | allow_nulls(alias), groupable(alias), grouping_enabled(alias) |
 | order allowlist | allowed_order_by_columns(alias,'column,alias:column,...') |
+| order tie-breaker | selector_order_tie_breaker(alias,'whenOutput:tieBreakerOutput') |
 | cardinality | cardinality(alias,'One'|'Many') |
 | self relation | self_ref(alias,'Holder','ChildKey','ParentKey') |
 | row type/file | type(alias,'GoType'[, 'GoHolder']), dest(alias,'file.go'); the holder override applies only to a related view |

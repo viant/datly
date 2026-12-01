@@ -148,7 +148,7 @@ func compileEmptyLookup(config Config) (*emptyLookupPlan, error) {
 		return unproven("forbiddenNotFoundCheck requires a path-bound GET identity and root SQL")
 	}
 
-	analysisSource := config.Plan.Root.View.Spec.Source.SQL
+	analysisSources := []string{config.Plan.Root.View.Spec.Source.SQL}
 	if native, ok := config.Plan.Root.Template.(interface {
 		AnalysisSQL() string
 		UsesPredicates() bool
@@ -156,28 +156,42 @@ func compileEmptyLookup(config Config) (*emptyLookupPlan, error) {
 		if !native.UsesPredicates() {
 			return unproven("forbiddenNotFoundCheck requires root predicate evaluation")
 		}
-		analysisSource = native.AnalysisSQL()
+		analysisSources[0] = native.AnalysisSQL()
 	}
-	_, parsed, err := sqlanalysis.Checked(analysisSource, nil)
-	if err != nil {
-		return unproven("compile authorization empty lookup source: %w", err)
-	}
-	if parsed == nil {
-		return unproven("authorization empty lookup requires a checked SELECT")
-	}
-	// Source-authored windows are ordinary result windows, including windows
-	// nested inside a transparent root wrapper. They never imply denial.
-	if identitySourceWindowed(parsed) {
-		return nil, nil
-	}
-	lineage := (sqlparser.Lineage{Query: parsed}).Compile()
-	keys := map[sqlparser.ColumnOrigin]bool{}
-	for name := range keyNames {
-		origin, ok := lineage.Lookup(name)
-		if !ok {
-			return unproven("authorization empty lookup primary key %s has no unambiguous source lineage", name)
+	if conditional, ok := config.Plan.Root.Template.(interface{ OrderAnalysisSources() []string }); ok {
+		if variants := conditional.OrderAnalysisSources(); len(variants) > 0 {
+			analysisSources = variants
 		}
-		keys[origin] = true
+	}
+	var statements []*query.Select
+	keyOrigins := map[string]sqlparser.ColumnOrigin{}
+	keys := map[sqlparser.ColumnOrigin]bool{}
+	for _, source := range analysisSources {
+		_, parsed, err := sqlanalysis.Checked(source, nil)
+		if err != nil {
+			return unproven("compile authorization empty lookup source: %w", err)
+		}
+		if parsed == nil {
+			return unproven("authorization empty lookup requires a checked SELECT")
+		}
+		// Source-authored windows are ordinary result windows, including windows
+		// nested inside a transparent root wrapper. They never imply denial.
+		if identitySourceWindowed(parsed) {
+			return nil, nil
+		}
+		lineage := (sqlparser.Lineage{Query: parsed}).Compile()
+		for name := range keyNames {
+			origin, ok := lineage.Lookup(name)
+			if !ok {
+				return unproven("authorization empty lookup primary key %s has no unambiguous source lineage", name)
+			}
+			if prior, seen := keyOrigins[name]; seen && prior != origin {
+				return unproven("authorization empty lookup primary key %s differs across source branches", name)
+			}
+			keyOrigins[name] = origin
+			keys[origin] = true
+		}
+		statements = append(statements, parsed)
 	}
 	bindings, err := tag.NewBindingIndex(config.InputType)
 	if err != nil {
@@ -208,7 +222,7 @@ routes:
 				if predicate == nil || predicate.Auth || (strings.ToLower(strings.TrimSpace(predicate.Name)) != "equal" && strings.ToLower(strings.TrimSpace(predicate.Name)) != "in") || len(predicate.Args) != 2 {
 					continue
 				}
-				origin, ok := predicateColumnOrigin(parsed, predicate.Args[0], predicate.Args[1])
+				origin, ok := sharedPredicateColumnOrigin(statements, predicate.Args[0], predicate.Args[1])
 				if !ok || !keys[origin] {
 					continue
 				}
@@ -353,7 +367,7 @@ func (s *Service) classifyEmpty(ctx context.Context, session *Session, connectio
 }
 
 func (s *Service) probeIdentity(ctx context.Context, session *Session, connection dsql.Connection, options []rsql.BuilderOption, buildContext context.Context) (bool, error) {
-	query, err := rsql.NewBuilder().Build(buildContext, options...)
+	query, err := rsql.NewBuilder().Build(buildContext, append(options, rsql.WithBuilderDerivedSource())...)
 	if err != nil {
 		return false, fmt.Errorf("reader identity existence probe build: %w", err)
 	}
@@ -368,6 +382,20 @@ func (s *Service) probeIdentity(ctx context.Context, session *Session, connectio
 		return false, fmt.Errorf("reader identity existence probe: %w", err)
 	}
 	return exists, nil
+}
+
+func sharedPredicateColumnOrigin(statements []*query.Select, alias, column string) (sqlparser.ColumnOrigin, bool) {
+	origin, ok := predicateColumnOrigin(statements[0], alias, column)
+	if !ok {
+		return origin, false
+	}
+	for _, statement := range statements[1:] {
+		candidate, found := predicateColumnOrigin(statement, alias, column)
+		if !found || candidate != origin {
+			return origin, false
+		}
+	}
+	return origin, true
 }
 
 // Resolve a predicate column through parser-owned lexical source scopes, then

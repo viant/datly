@@ -165,7 +165,7 @@ selector_boolean = ("selector_fields" | "selector_order_by"
                    | "selector_offset" | "selector_page"
                    | "selector_no_limit"),
                    "(", view_name, ",", boolean, ")" ;
-selector_string = ("selector_default_order" | "selector_filterable"
+selector_string = ("selector_default_order" | "selector_order_tie_breaker" | "selector_filterable"
                   | "selector_namespace"),
                   "(", view_name, ",", string, ")" ;
 selector_limit = "selector_default_limit", "(", view_name, ",",

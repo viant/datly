@@ -46,10 +46,7 @@ func (b *Builder) resolveControls(options *builderOptions, excludePagination boo
 	if options == nil {
 		return nil, nil
 	}
-	policy := options.selectorPolicy
-	if policy == nil && options.component != nil && options.component.RootView != nil {
-		policy = options.component.RootView.Selector
-	}
+	policy := options.orderPolicy()
 	source := *options
 	if source.selector != nil && strings.TrimSpace(source.selector.OrderBy) != "" {
 		if err := b.resolveSourceSQL(&source); err != nil {
@@ -61,7 +58,7 @@ func (b *Builder) resolveControls(options *builderOptions, excludePagination boo
 		}
 		source.sqlText = prepared.sql
 	}
-	resolver := selectorResolver{selectorPresentation: options.selectorPresentation, sourceSQL: source.sqlText, policy: policy, sqlText: paginationInspectionSource(source.sqlText), view: source.view, projection: source.projection, reportOrderFields: options.reportOrderFields, staticProjection: options.staticProjection}
+	resolver := selectorResolver{selectorPresentation: options.selectorPresentation, sourceSQL: source.sqlText, policy: policy, sqlText: paginationInspectionSource(source.sqlText), view: source.view, projection: source.projection, reportOrderFields: options.reportOrderFields, staticProjection: options.staticProjection, templateOrder: options.templateOrder}
 	if source.selector == nil || strings.TrimSpace(source.selector.OrderBy) == "" {
 		// Authored defaults retain their original SQL/Go vocabulary.
 		resolver.selectorPresentation = nil
@@ -135,6 +132,7 @@ type selectorResolver struct {
 	view                 *data.View
 	policy               *spec.Selector
 	sqlText              string
+	templateOrder        *templateOrdering
 }
 
 func (r selectorResolver) controls(base *spec.ViewControls, input *xstate.Selector, excludePagination bool) (*spec.ViewControls, error) {
@@ -222,6 +220,9 @@ func (r selectorResolver) controls(base *spec.ViewControls, input *xstate.Select
 	} else if result.Offset != nil && *result.Offset > 0 && (result.Limit == nil || *result.Limit <= 0) {
 		return nil, &xresponse.Error{Code: 400, Payload: xresponse.Status{Status: "error", Message: "selector offset requires a positive limit"}, Cause: fmt.Errorf("selector offset requires a positive limit")}
 	}
+	if r.templateOrder != nil && r.templateOrder.omitOrder {
+		result.OrderBy = ""
+	}
 	if result.IsZero() {
 		return nil, nil
 	}
@@ -258,8 +259,18 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 	ordinalColumns := ordered
 	ordinalPrepared := len(r.ordinalReference) == 0
 	result := make([]string, 0, len(items))
+	var tieBreaker *spec.OrderTieBreaker
+	if r.policy != nil {
+		tieBreaker = r.policy.OrderTieBreaker
+	}
+	if r.templateOrder != nil && r.templateOrder.tieBreaker != nil {
+		tieBreaker = r.templateOrder.tieBreaker
+	}
+	var whenPresent, tiePresent bool
+	var tieDirection string
 	for _, item := range items {
 		name, positional, direction := item.name, item.positional, item.direction
+		var matched *dsql.ProjectionColumn
 		if !positional {
 			name = presentedOrderName(r.selectorPresentation, name)
 		}
@@ -276,7 +287,8 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 			if position < 1 || position > len(ordinalColumns) {
 				return "", invalidOrdering("order by position %s is outside source projection", name)
 			}
-			if !r.orderPermitted(ordinalColumns[position-1]) {
+			matched = &ordinalColumns[position-1]
+			if !r.orderPermitted(*matched) {
 				return "", invalidOrdering("order by position %s is not allowed", name)
 			}
 			if len(r.ordinalReference) > 0 {
@@ -299,14 +311,10 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 			if err != nil {
 				return "", invalidOrdering("%s", err)
 			}
-			var matched *dsql.ProjectionColumn
-			for i := range projected {
-				if projected[i].Matches(mapped) && (!aliased || projected[i].MatchesOutput(mapped)) {
-					if matched != nil {
-						return "", invalidOrdering("ambiguous order by field %q", name)
-					}
-					matched = &projected[i]
-				}
+			var ambiguous bool
+			matched, ambiguous = selectorOrderColumn(projected, mapped, aliased)
+			if ambiguous {
+				return "", invalidOrdering("ambiguous order by field %q", name)
 			}
 			if matched == nil {
 				target, authorized, err := r.qualifiedOrderTarget(name)
@@ -328,30 +336,72 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 			if !r.orderPermitted(*matched) {
 				return "", invalidOrdering("order by field %q is not allowed", name)
 			}
-			name = matched.OrderExpression()
-			if len(r.projection) > 0 && !sqltext.HasTopLevelClause(r.sqlText, "union") {
-				retained := false
-				for _, column := range ordered {
-					if column.Matches(mapped) {
-						name = column.OrderExpression()
-						retained = true
-						break
-					}
-				}
-				if !retained {
-					if r.view != nil && r.view.IsGroupable() {
-						return "", invalidOrdering("order by field %q is not selected in grouped projection", name)
-					}
-					name = matched.SourceExpression()
-				}
+			name, err = r.projectedOrderExpression(*matched, mapped, ordered)
+			if err != nil {
+				return "", err
 			}
+		}
+		if tieBreaker != nil {
+			if !whenPresent && matched.MatchesOutput(string(tieBreaker.WhenColumn)) {
+				whenPresent = true
+				tieDirection = direction
+			}
+			tiePresent = tiePresent || matched.MatchesOutput(string(tieBreaker.Column))
 		}
 		if direction != "" {
 			name += " " + direction
 		}
 		result = append(result, name)
 	}
+	if whenPresent && !tiePresent {
+		key := string(tieBreaker.Column)
+		column, ambiguous := selectorOrderColumn(projected, key, true)
+		if ambiguous || column == nil || !r.orderPermitted(*column) {
+			return "", invalidOrdering("order tie-breaker field %q must be an allowed, unambiguous output", key)
+		}
+		name, err := r.projectedOrderExpression(*column, key, ordered)
+		if err != nil {
+			return "", err
+		}
+		if r.templateOrder != nil && r.templateOrder.tieBreaker == tieBreaker && r.templateOrder.tieDirection != "" {
+			tieDirection = r.templateOrder.tieDirection
+		}
+		if tieDirection != "" {
+			name += " " + tieDirection
+		}
+		result = append(result, name)
+	}
 	return strings.Join(result, ", "), nil
+}
+
+func selectorOrderColumn(columns []dsql.ProjectionColumn, name string, outputOnly bool) (*dsql.ProjectionColumn, bool) {
+	var matched *dsql.ProjectionColumn
+	for i := range columns {
+		column := &columns[i]
+		if !column.Matches(name) || outputOnly && !column.MatchesOutput(name) {
+			continue
+		}
+		if matched != nil {
+			return nil, true
+		}
+		matched = column
+	}
+	return matched, false
+}
+
+func (r selectorResolver) projectedOrderExpression(matched dsql.ProjectionColumn, name string, ordered []dsql.ProjectionColumn) (string, error) {
+	if len(r.projection) == 0 || sqltext.HasTopLevelClause(r.sqlText, "union") {
+		return matched.OrderExpression(), nil
+	}
+	for _, column := range ordered {
+		if column.Matches(name) {
+			return column.OrderExpression(), nil
+		}
+	}
+	if r.view != nil && r.view.IsGroupable() {
+		return "", invalidOrdering("order by field %q is not selected in grouped projection", name)
+	}
+	return matched.SourceExpression(), nil
 }
 
 func (r selectorResolver) orderPermitted(column dsql.ProjectionColumn) bool {
@@ -410,6 +460,13 @@ type selectorOrderItem struct {
 }
 
 func (r selectorResolver) parseOrder(source string) ([]selectorOrderItem, error) {
+	if r.templateOrder != nil {
+		return r.templateOrder.parse(source)
+	}
+	return parseSelectorOrder(source)
+}
+
+func parseSelectorOrder(source string) ([]selectorOrderItem, error) {
 	rawItems := sqltext.SplitTopLevelCSV(normalizeOrderSyntax(source))
 	var result []selectorOrderItem
 	for _, raw := range rawItems {

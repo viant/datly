@@ -22,6 +22,7 @@ type ViewInput struct {
 	Page                  int
 	NonWindowSQL          string
 	NonWindowArgs         []any
+	OrderByUses           func(column, tieBreaker string, mcpOnly bool) (bool, error)
 }
 
 type viewContext struct {
@@ -36,6 +37,7 @@ type viewContext struct {
 	nonWindowSQL   string
 	nonWindowArgs  []any
 	parentExpanded bool
+	orderByUses    func(column, tieBreaker string, mcpOnly bool) (bool, error)
 }
 
 func newViewContext(input ViewInput, bindings *fragment.Bindings) *viewContext {
@@ -54,7 +56,18 @@ func newViewContext(input ViewInput, bindings *fragment.Bindings) *viewContext {
 		bindings:      bindings,
 		nonWindowSQL:  input.NonWindowSQL,
 		nonWindowArgs: append([]any(nil), input.NonWindowArgs...),
+		orderByUses:   input.OrderByUses,
 	}
+}
+
+// OrderByUses enables a sort-only projection for a matching selector.
+// The tie-breaker applies when the selector does not already order by it.
+// When mcpOnly is true, the caller needs a native MCP invocation context.
+func (v *viewContext) OrderByUses(column, tieBreaker string, mcpOnly bool) (bool, error) {
+	if v == nil || v.orderByUses == nil {
+		return false, nil
+	}
+	return v.orderByUses(column, tieBreaker, mcpOnly)
 }
 
 // ForUpdate renders the dialect's row-lock clause for an active transaction.

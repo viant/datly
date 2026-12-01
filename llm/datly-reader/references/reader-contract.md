@@ -116,7 +116,22 @@ Input `Init(ctx context.Context, invoker handler.ComponentInvoker) error` prepar
 
 ## Client selectors and authored predicates
 
+Use `$View.OrderByUses("total", "id ASC", true)` in a SQL template when an
+authored projection expression is needed only for an admitted sort. The first
+argument names a projected output. The optional tie-breaker is one allowed
+projected field and direction. An explicit caller sort on that field takes
+precedence. The last argument limits the projection to native MCP calls when true.
+
+Keep the projected names and positions identical across the template branches.
+The normal selector validates aliases, allowed columns and ordinals. Derived
+counts and identity probes use the branch without the sort-only expression.
+
 Expose only needed operations. Selector options include `selectorProjection`, `selectorOrderBy`, `selectorCriteria`, `selectorLimit`, `selectorOffset`, `selectorPage`, `selectorNamespace`, `selectorFilterable`, `selectorOrderable`, `selectorSQLMethods`, `selectorDefaultOrder`, `selectorDefaultLimit`, `selectorNoLimit`, and `selectorOrderByColumns`.
+
+Use `selector_order_tie_breaker(view,'created_at:id')` to append an allowed
+projected column after the caller's sort terms when `created_at` is present
+and `id` is absent. The appended column takes the direction of `created_at`.
+Declare both as projected output names. The native order allowlist still applies.
 
 A database column's existence does not make it a safe public filter. Tenant restrictions and hidden business filters belong in authored predicates, even if their physical fields are not public.
 

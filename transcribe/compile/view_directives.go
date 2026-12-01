@@ -76,7 +76,7 @@ func parseViewDirective(item *query.Item) (viewDirective, bool, error) {
 		spec.ViewControlConcurrency, spec.ViewControlEntityHooks,
 		spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
 		spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage,
-		spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
+		spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorOrderTieBreaker, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
 		spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection:
 	default:
 		return viewDirective{}, false, nil
@@ -203,7 +203,7 @@ func containsViewDirective(source node.Node) bool {
 			spec.ViewControlConcurrency, spec.ViewControlEntityHooks,
 			spec.ViewControlSelectorFields, spec.ViewControlSelectorOrderBy, spec.ViewControlSelectorCriteria,
 			spec.ViewControlSelectorLimit, spec.ViewControlSelectorOffset, spec.ViewControlSelectorPage,
-			spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
+			spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorOrderTieBreaker, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorNoLimit, spec.ViewControlSelectorRequireLimitForOffset,
 			spec.ViewControlSelectorFilterable, spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorFieldSelection:
 			return true
 		}
@@ -561,7 +561,7 @@ func applyViewDirectives(root *spec.View, directives []viewDirective) error {
 					return err
 				}
 			}
-		case spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorFilterable,
+		case spec.ViewControlSelectorDefaultOrder, spec.ViewControlSelectorOrderTieBreaker, spec.ViewControlSelectorFilterable,
 			spec.ViewControlSelectorNamespace, spec.ViewControlSelectorSQLMethods, spec.ViewControlSelectorDefaultLimit, spec.ViewControlSelectorFieldSelection:
 			if target.Selector == nil {
 				target.Selector = &spec.Selector{}
@@ -571,6 +571,12 @@ func applyViewDirectives(root *spec.View, directives []viewDirective) error {
 				target.Selector.FieldSelection = spec.FieldSelectionMode(directive.value)
 			case spec.ViewControlSelectorDefaultOrder:
 				target.Selector.DefaultOrder = directive.value
+			case spec.ViewControlSelectorOrderTieBreaker:
+				tieBreaker, err := tag.ParseOrderTieBreaker(directive.value)
+				if err != nil {
+					return err
+				}
+				target.Selector.OrderTieBreaker = tieBreaker
 			case spec.ViewControlSelectorFilterable:
 				target.Selector.Filterable = splitFieldPaths(directive.value)
 			case spec.ViewControlSelectorNamespace:

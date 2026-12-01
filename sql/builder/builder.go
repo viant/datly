@@ -18,6 +18,7 @@ import (
 	"github.com/viant/sqlx/io/read/cache"
 	"github.com/viant/sqlx/metadata/info"
 	xhandler "github.com/viant/xdatly/handler"
+	xmcp "github.com/viant/xdatly/handler/mcp"
 	xstate "github.com/viant/xdatly/state"
 )
 
@@ -158,6 +159,13 @@ func (b *Builder) Build(ctx context.Context, opts ...BuilderOption) (_ *cache.Pa
 			ParentValues:          options.positionalArgs,
 			ParentCompositeValues: options.compositeRows,
 			ExcludeParent:         options.skipRelationFilter,
+		}
+		if template, ok := options.template.(interface{ OrderProjection() string }); ok {
+			if projection := template.OrderProjection(); projection != "" {
+				_, mcpRequest := xmcp.LookupContext(ctx)
+				options.templateOrder = &templateOrdering{options: options, projection: projection, mcpRequest: mcpRequest}
+				viewInput.OrderByUses = options.templateOrder.usesColumn
+			}
 		}
 		if options.selector != nil {
 			viewInput.Limit = options.selector.Limit
@@ -459,6 +467,8 @@ type builderOptions struct {
 	criteriaCompiler       *criteria.Compiler
 	criteriaHaving         bool
 	excludePagination      bool
+	derivedSource          bool
+	templateOrder          *templateOrdering
 	partition              *PartitionInput
 	template               sqltemplate.Evaluator
 	binder                 xhandler.Binder
@@ -668,6 +678,13 @@ func WithBuilderExcludePagination(exclude bool) BuilderOption {
 	return func(o *builderOptions) {
 		o.excludePagination = exclude
 	}
+}
+
+// WithBuilderDerivedSource identifies the parent query behind a derived
+// output. It preserves legacy controls while omitting sort-only expressions
+// explicitly declared by the parent's SQL template.
+func WithBuilderDerivedSource() BuilderOption {
+	return func(o *builderOptions) { o.derivedSource = true }
 }
 
 func WithBuilderPartition(partition *PartitionInput) BuilderOption {
