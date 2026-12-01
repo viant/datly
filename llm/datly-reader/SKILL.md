@@ -172,6 +172,14 @@ paging/counting and relation expansion. Do not retrieve rows and reimplement it
 with Go string/regexp filters, or duplicate a supported predicate with handwritten
 wildcard SQL. Preserve separate business authorization checks.
 
+Treat sorting or filtering database rows in `OnFetch`, `OnRelation`, and output
+finalizers as an anti-pattern. Prefer typed predicates and allowlisted selectors
+on the authorized SQL source. If a sort or filter depends on a derived value,
+first check whether the same data graph can derive it before applying the
+selector. A hook-side exception is a last resort. Document the native limitation,
+keep the authorized input bounded, and verify final row membership, ordering,
+paging, query counts, and latency through the consuming path.
+
 Verify the full raw-input → datasource projection → typed binding → predicate →
 bound SQL path. Only one layer constructs wildcards. Exercise present/absent input,
 the required wildcard/collation semantics, filtered paging/counts and denied rows
