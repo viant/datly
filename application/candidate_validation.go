@@ -8,7 +8,8 @@ import (
 // VisitCandidateValidation borrows only the host-configured metadata validation
 // capability of the current generation. It never exposes an invoker, registry,
 // provider list or staged capability. No active generation or no configured
-// capability returns false, nil. A configured visitor's error is returned intact.
+// capability returns false, nil. A superseded generation returns ErrStale;
+// a configured visitor's primary error is returned intact.
 //
 // The value and context are borrowed only for visit; neither may be retained.
 // The visitor context is canceled before its generation lease is released.
@@ -34,6 +35,9 @@ func (m *Manager) VisitCandidateValidation(ctx context.Context, visit func(conte
 		return false, err
 	}
 	defer release()
+	if m.active.Load() != current {
+		return false, ErrStale
+	}
 	if current.candidateValidation == nil {
 		return false, nil
 	}
@@ -42,7 +46,16 @@ func (m *Manager) VisitCandidateValidation(ctx context.Context, visit func(conte
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return true, visit(ctx, current.revision, current.candidateValidation)
+	if err := visit(ctx, current.revision, current.candidateValidation); err != nil {
+		return true, err
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if m.active.Load() != current {
+		return true, ErrStale
+	}
+	return true, nil
 }
 
 // The caller holds publication. Reuse the existing active-generation lease and

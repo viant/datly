@@ -200,6 +200,12 @@ func TestCandidateValidationVisitorPinsRetirementSQLite(t *testing.T) {
 			if old.closes.Load() != 0 {
 				return fmt.Errorf("capability closed during borrowed visit")
 			}
+			if _, err := manager.VisitCandidateValidation(visitCtx, func(context.Context, uint64, any) error {
+				t.Error("superseded capability exposed to nested validation")
+				return nil
+			}); !errors.Is(err, application.ErrStale) {
+				return fmt.Errorf("superseded owner context certified current: %w", err)
+			}
 			types, err := manager.Types(visitCtx)
 			if err != nil {
 				return err
@@ -234,8 +240,8 @@ func TestCandidateValidationVisitorPinsRetirementSQLite(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("visitor did not finish")
 	}
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, application.ErrStale) {
+		t.Fatalf("superseded validation succeeded: %v", err)
 	}
 	awaitSignal(t, old.closed, "borrowed generation retirement")
 	if old.closes.Load() != 1 {
@@ -358,5 +364,53 @@ func TestCandidateValidationVisitorRetainsErrorIdentity(t *testing.T) {
 	cancel()
 	if _, err = manager.VisitCandidateValidation(ctx, func(context.Context, uint64, any) error { t.Error("canceled visit ran"); return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation lost: %v", err)
+	}
+}
+
+func TestCandidateValidationVisitorPreservesPrimaryErrorAcrossReload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	manager, err := application.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	compile := func(value string) func(context.Context, *typecatalog.Catalog) (*application.Build, error) {
+		return func(context.Context, *typecatalog.Catalog) (*application.Build, error) {
+			return &application.Build{CandidateValidation: value}, nil
+		}
+	}
+	if err = manager.Reload(ctx, application.Request{Revision: 1, Compile: compile("old")}); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("candidate metadata dependency unavailable")
+	expected := &candidateDependencyError{cause: cause}
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := manager.VisitCandidateValidation(ctx, func(context.Context, uint64, any) error {
+			close(entered)
+			select {
+			case <-release:
+				return expected
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		done <- err
+	}()
+	awaitSignal(t, entered, "validation before concurrent reload")
+	if err = manager.Reload(ctx, application.Request{Revision: 2, Compile: compile("new")}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		t.Fatal("validation did not complete")
+	}
+	var typed *candidateDependencyError
+	if !errors.Is(err, cause) || !errors.As(err, &typed) || typed != expected {
+		t.Fatalf("primary error replaced by concurrent generation change: %v", err)
 	}
 }
