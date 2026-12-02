@@ -67,6 +67,11 @@ type Build struct {
 	// retired and all admitted requests have released their generation lease. A
 	// failed stage is also shut down before Reload returns.
 	Shutdown func(context.Context) error
+	// CandidateValidation is one optional host-configured, metadata-only
+	// validation capability. It is owned by this generation and borrowed only
+	// through VisitCandidateValidation after publication. Shutdown owns its
+	// cleanup; callers must not mutate it after a successful stage.
+	CandidateValidation any
 }
 
 type Request struct {
@@ -75,6 +80,14 @@ type Request struct {
 	// Compile receives a detached catalog. It must compile the complete source
 	// set and all plans before returning, without side effects on active services.
 	Compile func(context.Context, *typecatalog.Catalog) (*Build, error)
+	// BeforePublish optionally checks already-prepared candidate dependencies
+	// immediately before the native swap under the publication mutex. It must
+	// perform only bounded local checks and must not initiate publication or
+	// shutdown. Forward its context to VisitCandidateValidation to borrow the
+	// existing active generation without reentering the publication mutex.
+	// A failure retains the current generation and closes the rejected stage.
+	// This does not make publication atomic with a foreign store or publisher.
+	BeforePublish func(context.Context) error
 }
 
 type generation struct {
@@ -99,6 +112,8 @@ type generation struct {
 	httpMu     sync.Mutex
 	documents  func(context.Context) (*gateway.Handler, error)
 	docsReady  bool
+
+	candidateValidation any
 }
 
 type loggingState = internallog.State
@@ -360,7 +375,7 @@ func (m *Manager) Reload(ctx context.Context, request Request) error {
 	if err != nil {
 		return err
 	}
-	next := &generation{version: built.Version, async: async, revision: request.Revision, types: types, runtime: rt, http: httpHandler, httpConfig: built.HTTP, mcp: service, sources: sources, index: indexRegistry, lease: indexLease, closed: make(chan struct{}), shutdown: built.Shutdown}
+	next := &generation{version: built.Version, async: async, revision: request.Revision, types: types, runtime: rt, http: httpHandler, httpConfig: built.HTTP, mcp: service, sources: sources, index: indexRegistry, lease: indexLease, closed: make(chan struct{}), shutdown: built.Shutdown, candidateValidation: built.CandidateValidation}
 	if built.Index != nil && built.HTTP.OpenAPI != nil {
 		next.documents = func(loadCtx context.Context) (*gateway.Handler, error) {
 			var registrations []*registry.RegisteredComponent
@@ -407,6 +422,20 @@ func (m *Manager) Reload(ctx context.Context, request Request) error {
 	defer m.publication.Unlock()
 	if m.stopped.Load() {
 		return ErrClosed
+	}
+	if request.BeforePublish != nil {
+		if m.active.Load() != previous {
+			return ErrStale
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := m.checkCandidatePublication(ctx, previous, request.BeforePublish); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if !m.active.CompareAndSwap(previous, next) {
 		return ErrStale
