@@ -439,7 +439,7 @@ cannot be bound twice to the same prepared view. Order aliases are explicit `all
 inferred SQL or wire-name conversions. Pagination, field selection and criteria
 are validated by the reader/compiler and SQL builder after declaration parsing.
 
-Use `$View.OrderByUses("column", "id ASC", false)` in an SQL template to conditionally
+Use `$View.WhenSortedBy("column", "id ASC", false)` in an SQL template to conditionally
 compute a sort-only projection. Keep the same SELECT names in the same order
 in every branch. The existing selector validates the requested sort. The
 authored tie-breaker is appended after the requested terms when that output

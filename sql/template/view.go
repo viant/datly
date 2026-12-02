@@ -60,14 +60,20 @@ func newViewContext(input ViewInput, bindings *fragment.Bindings) *viewContext {
 	}
 }
 
-// OrderByUses enables a sort-only projection for a matching selector.
+// WhenSortedBy enables a sort-only projection for a matching selector.
 // The tie-breaker applies when the selector does not already order by it.
 // When mcpOnly is true, the caller needs a native MCP invocation context.
-func (v *viewContext) OrderByUses(column, tieBreaker string, mcpOnly bool) (bool, error) {
+func (v *viewContext) WhenSortedBy(column, tieBreaker string, mcpOnly bool) (bool, error) {
 	if v == nil || v.orderByUses == nil {
 		return false, nil
 	}
 	return v.orderByUses(column, tieBreaker, mcpOnly)
+}
+
+// OrderByUses is the original template spelling.
+// Deprecated: use WhenSortedBy.
+func (v *viewContext) OrderByUses(column, tieBreaker string, mcpOnly bool) (bool, error) {
+	return v.WhenSortedBy(column, tieBreaker, mcpOnly)
 }
 
 // ForUpdate renders the dialect's row-lock clause for an active transaction.

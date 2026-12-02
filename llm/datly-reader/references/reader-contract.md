@@ -116,7 +116,7 @@ Input `Init(ctx context.Context, invoker handler.ComponentInvoker) error` prepar
 
 ## Client selectors and authored predicates
 
-Use `$View.OrderByUses("total", "id ASC", true)` in a SQL template when an
+Use `$View.WhenSortedBy("total", "id ASC", true)` in a SQL template when an
 authored projection expression is needed only for an admitted sort. The first
 argument names a projected output. The optional tie-breaker is one allowed
 projected field and direction. An explicit caller sort on that field takes

@@ -201,7 +201,7 @@ func (c Compiler) Compile() (Evaluator, error) {
 	}
 	var orderProjection string
 	var orderVariants []string
-	if viewUsed && usesVariable(root.Statements(), "OrderByUses") {
+	if viewUsed && (usesVariable(root.Statements(), "WhenSortedBy") || usesVariable(root.Statements(), "OrderByUses")) {
 		orderProjection, orderVariants, err = prepareOrderProjection(analysisSQL)
 		if err != nil {
 			return nil, fmt.Errorf("analyze sort-only SQL projection: %w", err)

@@ -14,6 +14,12 @@ import (
 )
 
 func TestOrderingTemplateSQLite(t *testing.T) {
+	for _, method := range []string{"WhenSortedBy", "OrderByUses"} {
+		t.Run(method, func(t *testing.T) { testOrderingTemplateSQLite(t, method) })
+	}
+}
+
+func testOrderingTemplateSQLite(t *testing.T, method string) {
 	ctx := t.Context()
 	h := sqlite.New(t)
 	require.NoError(t, h.ExecStatements(ctx,
@@ -23,8 +29,8 @@ func TestOrderingTemplateSQLite(t *testing.T) {
 		"INSERT INTO records VALUES(1),(2),(3),(4),(5)",
 		"INSERT INTO amounts VALUES(1,21),(1,9),(2,4),(3,NULL),(5,4)",
 	))
-	const source = `SELECT DISTINCT r.id, CASE
-#if($View.OrderByUses("budget", "id ASC", false))
+	source := `SELECT DISTINCT r.id, CASE
+#if($View.` + method + `("budget", "id ASC", false))
 WHEN 1=1 THEN (SELECT SUM(COALESCE(a.budget,0)) FROM amounts a WHERE a.record_id=r.id)
 #end
 WHEN 1=1 THEN NULL END AS budget FROM records r`
@@ -87,7 +93,7 @@ WHEN 1=1 THEN NULL END AS budget FROM records r`
 }
 
 func TestOrderingTemplateRejectsUnstableOrdinals(t *testing.T) {
-	const source = `SELECT #if($View.OrderByUses("budget", "id ASC", false)) id,budget #else budget,id #end FROM records`
+	const source = `SELECT #if($View.WhenSortedBy("budget", "id ASC", false)) id,budget #else budget,id #end FROM records`
 	_, err := (sqltemplate.Compiler{Source: source, InputType: reflect.TypeFor[struct{}]()}).
 		Compile()
 	require.ErrorContains(t, err, "sort-only branches must preserve SELECT column 1")
@@ -115,7 +121,7 @@ func (orderingMCPContext) Client() xmcp.Client { return nil }
 
 func TestOrderingTemplateHonorsMCPOnly(t *testing.T) {
 	const source = `SELECT id,
-#if($View.OrderByUses("budget", "id ASC", true))
+#if($View.WhenSortedBy("budget", "id ASC", true))
 budget AS budget
 #else
 NULL AS budget
