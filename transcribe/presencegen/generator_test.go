@@ -163,3 +163,21 @@ type EntryHas struct { AccountId, Code, Value bool }
 		t.Fatalf("generated source compares a primary key:\n%s", text)
 	}
 }
+
+func TestStandaloneBitBoolUsesSQLXType(t *testing.T) {
+	dir := t.TempDir()
+	const src = "package fixture\nimport dbtype \"github.com/viant/sqlx/types\"\ntype Row struct { Active dbtype.BitBool; Has *RowHas `setMarker:\"true\"` }; type RowHas struct { Active bool }"
+	if err := os.WriteFile(filepath.Join(dir, "row.go"), []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(Config{SourceDir: dir, Entry: "Row"}); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.ReadFile(filepath.Join(dir, "row_presence.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "r.Active != prev.Active") {
+		t.Fatal(string(output))
+	}
+}

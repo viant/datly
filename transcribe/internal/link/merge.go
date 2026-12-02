@@ -204,6 +204,11 @@ func overlayParam(base, authored *spec.Parameter) *spec.Parameter {
 		result.WireSchema = result.WireSchema.Clone()
 		result.WireSchema.Enum = nil
 	}
+	// A linked Go input carries the previously decoded wireSchemas tag.
+	// An explicit DQL replacement must own the next generated tag.
+	if _, explicit := reflect.StructTag(authored.Tag).Lookup("wireSchemas"); explicit || authored.WireSchemas != nil {
+		result.WireSchemas = authoredCopy.WireSchemas
+	}
 	result.Declaration = authored.Declaration
 	result.Raw = authored.Raw
 	// A matched DQL declaration owns the complete scheduling policy, including

@@ -20,6 +20,8 @@ import (
 
 	"github.com/viant/datly/typecatalog"
 	sqlxio "github.com/viant/sqlx/io"
+	sqlxtypes "github.com/viant/sqlx/types"
+	"github.com/viant/x"
 )
 
 type Config struct {
@@ -314,8 +316,12 @@ func Generate(packageName string, sources map[string][]byte, entries []string, o
 func generateTypes(packageName string, types map[string]*sourceType, entries []string, omit map[string]bool, options Options) ([]byte, error) {
 	resolver := options.TypeResolver
 	if resolver == nil {
+		catalog := typecatalog.NewCatalog()
+		if err := catalog.Register(typecatalog.TypeOriginPackage, x.NewType(reflect.TypeFor[sqlxtypes.BitBool]())); err != nil {
+			return nil, err
+		}
 		var err error
-		resolver, err = typecatalog.NewResolver(typecatalog.NewCatalog(), typecatalog.PackageAuthority, nil)
+		resolver, err = typecatalog.NewResolver(catalog, typecatalog.PackageAuthority, nil)
 		if err != nil {
 			return nil, err
 		}
