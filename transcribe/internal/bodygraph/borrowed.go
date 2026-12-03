@@ -3,6 +3,7 @@ package bodygraph
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/viant/datly/spec"
@@ -30,15 +31,8 @@ func ResolveOccurrence(c *spec.Component, path string) (*spec.View, []string, er
 		return nil, nil, fmt.Errorf("borrow_sql_row requires a canonical body graph")
 	}
 	parts := strings.Split(path, "/")
-	rootName := typecatalog.FieldName(c.Name)
-	bodyCount := 0
-	for _, p := range spec.EffectiveParameters(c.Parameters) {
-		if p != nil && strings.EqualFold(p.Source.Kind, "body") {
-			bodyCount++
-			rootName = typecatalog.FieldName(p.Name)
-		}
-	}
-	if bodyCount > 1 || parts[0] != rootName {
+	rootName, unique := ResolveRootHolder(c)
+	if !unique || parts[0] != rootName {
 		return nil, nil, fmt.Errorf("borrow_sql_row body path %q does not select the exact canonical body holder %q", path, rootName)
 	}
 	view := c.RootView
@@ -77,4 +71,24 @@ func ResolveOccurrence(c *spec.Component, path string) (*spec.View, []string, er
 		graph = append(graph, id)
 	}
 	return view, graph, nil
+}
+
+// ResolveRootHolder selects the sole public body holder. The implicit holder
+// applies only when the component has no explicit body bindings.
+func ResolveRootHolder(c *spec.Component) (string, bool) {
+	name := typecatalog.FieldName(c.Name)
+	hasBody := false
+	publicCount := 0
+	for _, parameter := range spec.EffectiveParameters(c.Parameters) {
+		if parameter == nil || !strings.EqualFold(parameter.Source.Kind, "body") {
+			continue
+		}
+		hasBody = true
+		if reflect.StructTag(parameter.Tag).Get("internal") == "true" {
+			continue
+		}
+		publicCount++
+		name = typecatalog.FieldName(parameter.Name)
+	}
+	return name, !hasBody || publicCount == 1
 }

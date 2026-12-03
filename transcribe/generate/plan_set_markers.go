@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/viant/datly/spec"
+	"github.com/viant/datly/transcribe/internal/bodygraph"
 	"github.com/viant/datly/typecatalog"
 	xshape "github.com/viant/x/shape"
 )
@@ -463,15 +464,8 @@ func (r *planResolver) borrowedAncestorPresenceEdges() (map[borrowedPresenceEdge
 			return nil, fmt.Errorf("borrowed ancestor presence requires a canonical body graph")
 		}
 		parts := strings.Split(proof.Declaration.BodyPath, "/")
-		rootName := typecatalog.FieldName(c.Name)
-		bodyCount := 0
-		for _, p := range spec.EffectiveParameters(c.Parameters) {
-			if p != nil && strings.EqualFold(p.Source.Kind, "body") {
-				bodyCount++
-				rootName = typecatalog.FieldName(p.Name)
-			}
-		}
-		if bodyCount > 1 || parts[0] != rootName {
+		rootName, unique := bodygraph.ResolveRootHolder(c)
+		if !unique || parts[0] != rootName {
 			return nil, fmt.Errorf("borrowed ancestor presence body path does not select the exact canonical body holder")
 		}
 		view := c.RootView

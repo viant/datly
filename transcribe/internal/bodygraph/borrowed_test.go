@@ -1,9 +1,33 @@
 package bodygraph
 
 import (
-	"github.com/viant/datly/spec"
 	"testing"
+
+	"github.com/viant/datly/spec"
 )
+
+func TestResolveOccurrenceKeepsPrivateBodiesOutOfHolderSelection(t *testing.T) {
+	root := &spec.View{Key: spec.Key{Kind: spec.KindView, Name: "record"}, Name: "record"}
+	body := spec.BindSource{Kind: "body", Name: "data"}
+	private := &spec.Parameter{Name: "Submitted", Source: spec.BindSource{Kind: "body"}, Tag: `internal:"true"`}
+	public := &spec.Parameter{Name: "Rows", Source: body}
+	other := &spec.Parameter{Name: "Other", Source: body, Tag: `json:"-"`}
+	component := &spec.Component{Name: "Implicit", RootView: root, Parameters: []*spec.Parameter{private, public}}
+	if got, _, err := ResolveOccurrence(component, "Rows"); err != nil || got != root {
+		t.Fatalf("public holder with private validation body: %v", err)
+	}
+	if _, _, err := ResolveOccurrence(component, "Submitted"); err == nil {
+		t.Fatal("private body became the canonical holder")
+	}
+	component.Parameters = append(component.Parameters, other)
+	if _, _, err := ResolveOccurrence(component, "Rows"); err == nil {
+		t.Fatal("two public holders remained eligible")
+	}
+	component.Parameters = []*spec.Parameter{private}
+	if _, _, err := ResolveOccurrence(component, "Implicit"); err == nil {
+		t.Fatal("private-only body allowed the implicit holder")
+	}
+}
 
 func TestResolveOccurrencePreservesNonleafOwnership(t *testing.T) {
 	leaf := &spec.View{Key: spec.Key{Kind: spec.KindView, Name: "item"}, Name: "item"}

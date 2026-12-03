@@ -3,8 +3,11 @@ package transcribe
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
+	"github.com/viant/datly/spec"
 	"github.com/viant/datly/transcribe/dql"
 	"github.com/viant/datly/transcribe/internal/link"
 	"github.com/viant/datly/typecatalog"
@@ -13,10 +16,9 @@ import (
 	smodel "github.com/viant/x/syntetic/model"
 )
 
-// Authored output DTOs and explicit param types are needed to plan the complete
-// owner contract, but must never
-// participate in fresh SQL discovery. Keep this authority separate until the
-// fresh component has compiled; use the same captured declarations on refresh.
+// Authored contract types are needed to plan the complete owner contract.
+// Keep them separate from fresh SQL discovery and reuse the same captured
+// declarations on refresh.
 type borrowedOutputDependencies struct {
 	catalog *typecatalog.Catalog
 	names   map[string]bool
@@ -91,16 +93,26 @@ func borrowedAuthoredOutputs(source *Source, prepared *dql.PreparedSource, direc
 		}
 		return result.catalog.Register(typecatalog.TypeOriginPackage, descriptor)
 	}
+	hasPublicBody := slices.ContainsFunc(prepared.Directives.Params, func(param *spec.Parameter) bool {
+		return param != nil && !param.EmitOutput && strings.EqualFold(param.Source.Kind, "body") &&
+			param.Source.Name != "" && reflect.StructTag(param.Tag).Get("internal") != "true"
+	})
 	for _, param := range prepared.Directives.Params {
-		if param == nil || (!param.EmitOutput && !strings.EqualFold(param.Source.Kind, "output") && !strings.EqualFold(param.Source.Kind, "param")) {
+		if param == nil {
+			continue
+		}
+		kind := strings.ToLower(param.Source.Kind)
+		privateBody := hasPublicBody && kind == "body" && param.Source.Name == "" && !param.EmitOutput &&
+			reflect.StructTag(param.Tag).Get("internal") == "true"
+		if !privateBody && !param.EmitOutput && kind != "output" && kind != "param" {
 			continue
 		}
 		// Output(view) is a SQL row projection, not authored DTO authority.
-		if param.IsDerivedOutput() || strings.EqualFold(param.Source.Name, "view") || strings.EqualFold(param.Source.Kind, "body") || strings.EqualFold(param.Source.Kind, "view") {
+		if param.IsDerivedOutput() || strings.EqualFold(param.Source.Name, "view") || (kind == "body" && !privateBody) || kind == "view" {
 			continue
 		}
 		expressions := []string{param.OutputTypeExpr}
-		if strings.EqualFold(param.Source.Kind, "param") {
+		if kind == "param" || privateBody {
 			// Preserve both explicit wire and codec-output contracts. Neither
 			// declaration is admitted into the fresh SQL discovery catalog.
 			expressions = append(expressions, param.TypeExpr)
