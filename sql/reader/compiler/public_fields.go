@@ -1,12 +1,15 @@
 package compiler
 
 import (
+	"fmt"
+	"reflect"
+	"strings"
+
 	"github.com/viant/datly/data"
 	"github.com/viant/datly/output"
 	dsql "github.com/viant/datly/sql"
+	"github.com/viant/datly/tag"
 	sqlxio "github.com/viant/sqlx/io"
-	"reflect"
-	"strings"
 )
 
 func (b *planCompiler) compilePublicFields(views *viewSet, rootPath string) error {
@@ -37,34 +40,33 @@ func (b *planCompiler) compilePublicFields(views *viewSet, rootPath string) erro
 				return err
 			}
 		}
+		columns := make(map[string][]*data.Column, len(view.Columns))
+		for _, column := range view.Columns {
+			if column == nil {
+				continue
+			}
+			goName := column.Name
+			if authoritative {
+				layout, err := readerGraphColumnMatch(typedColumns, column)
+				if err != nil {
+					return err
+				}
+				if layout == nil {
+					continue
+				}
+				goName = layout.Name
+			}
+			columns[goName] = append(columns[goName], column)
+		}
 		view.SelectorFieldsBound = names != nil
 		for _, field := range names {
 			matched := false
-			for _, column := range view.Columns {
-				if column == nil {
-					continue
-				}
-				goName := column.Name
-				if authoritative {
-					layout, err := readerGraphColumnMatch(typedColumns, column)
-					if err != nil {
-						return err
-					}
-					if layout == nil {
-						continue
-					}
-					goName = layout.Name
-				}
-				if goName == field.GoName {
-					matched = true
-					source := column.Column
-					if authoritative || source == "" {
-						source = column.Name
-					}
-					alternatives, verified := selectorColumnAliases(rowType, field.Index, source)
-					alias, aliasColumns := selectorSourceAlias(rowType, field.Index)
-					view.SelectorFields = append(view.SelectorFields, data.SelectorField{GoName: field.GoName, PublicName: field.PublicName, Column: source, ColumnAliases: alternatives, VerifiedColumnAliases: verified, SourceAlias: alias, SourceAliasColumns: aliasColumns, Index: field.Index})
-				}
+			for _, column := range columns[field.GoName] {
+				matched = true
+				source := selectorResultName(column, authoritative)
+				alternatives, verified := selectorColumnAliases(rowType, field.Index, source)
+				alias, aliasColumns := selectorSourceAlias(rowType, field.Index)
+				view.SelectorFields = append(view.SelectorFields, data.SelectorField{GoName: field.GoName, PublicName: field.PublicName, Column: source, ColumnAliases: alternatives, VerifiedColumnAliases: verified, SourceAlias: alias, SourceAliasColumns: aliasColumns, Index: field.Index})
 			}
 			for _, relation := range view.Relations {
 				if relation != nil && relation.Holder == field.GoName {
@@ -79,6 +81,9 @@ func (b *planCompiler) compilePublicFields(views *viewSet, rootPath string) erro
 					view.SelectorFields = append(view.SelectorFields, data.SelectorField{GoName: field.GoName, PublicName: field.PublicName, Index: field.Index, OutputOnly: true})
 				}
 			}
+		}
+		if err := compileContractSelectorFields(view, rowType, columns, authoritative); err != nil {
+			return err
 		}
 		for _, relation := range view.Relations {
 			if relation == nil || relation.Of == nil {
@@ -95,6 +100,43 @@ func (b *planCompiler) compilePublicFields(views *viewSet, rootPath string) erro
 		return nil
 	}
 	return visit(views.root, rootPath)
+}
+
+func selectorResultName(column *data.Column, authoritative bool) string {
+	if authoritative || column.Column == "" {
+		return column.Name
+	}
+	return column.Column
+}
+
+// Bind tagged fields even when the default output encoder omits them. Keep
+// their storage identities separate from the ordinary SQL selector vocabulary.
+func compileContractSelectorFields(view *data.View, row reflect.Type, columns map[string][]*data.Column, authoritative bool) error {
+	if row == nil || row.Kind() != reflect.Struct {
+		return nil
+	}
+	for _, field := range reflect.VisibleFields(row) {
+		if !field.IsExported() || field.Tag.Get(tag.SelectorVisibility) != "contract" {
+			continue
+		}
+		jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		matches := columns[field.Name]
+		if jsonName != "-" || len(matches) != 1 {
+			return fmt.Errorf("view %s field %s: selectorVisibility contract requires a stored field with json:\"-\"", view.Spec.Name, field.Name)
+		}
+		column := matches[0]
+		source := selectorResultName(column, authoritative)
+		aliases, _ := selectorColumnAliases(row, field.Index, source)
+		storage := append([]string{field.Name, source, column.Column, column.Name, column.Output, field.Tag.Get(tag.SourceName)}, aliases...)
+		names := dsql.ProjectionNames(storage)
+		for _, mapping := range view.Spec.Columns {
+			if mapping != nil && !mapping.NameInferred && names.Matches(mapping.Source) {
+				storage = append(storage, mapping.Name)
+			}
+		}
+		view.ContractSelectorFields = append(view.ContractSelectorFields, data.ContractSelectorField{GoName: field.Name, Column: source, Index: field.Index, StorageNames: storage})
+	}
+	return nil
 }
 
 // Only an explicit source tag preserves the legacy distinction between SQL

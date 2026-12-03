@@ -30,6 +30,14 @@ type SelectorField struct {
 	Index              []int
 }
 
+// ContractSelectorField binds a transport-sensitive selector to its stored field.
+type ContractSelectorField struct {
+	GoName       string
+	Column       string
+	Index        []int
+	StorageNames []string
+}
+
 type View struct {
 	SelectorFieldsBound bool            `json:"-"`
 	SelectorFields      []SelectorField `json:"-"`
@@ -39,6 +47,8 @@ type View struct {
 	Cache               *Cache          `json:"cache,omitempty"`
 	Relations           []*Relation     `json:"relations,omitempty"`
 	CaseFormat          text.CaseFormat `json:"-"`
+
+	ContractSelectorFields []ContractSelectorField `json:"-"`
 }
 
 // NullsAllowed resolves the absent authored setting to the reader default.

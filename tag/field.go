@@ -20,6 +20,8 @@ const (
 	ExampleName     = "example"
 )
 
+const SelectorVisibility = "selectorVisibility"
+
 type SQL struct {
 	Text string
 	URI  string

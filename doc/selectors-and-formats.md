@@ -74,6 +74,16 @@ relations do not execute solely to populate hidden payloads. Keep complete
 join keys internally for relation assembly, even when no parent scalar is
 selected. Request-specific presentation must not mutate shared registered shapes.
 
+## Select a stored field through its MCP contract
+
+A stored reader field declared with `json:"-" selectorVisibility:"contract"`
+can be selected in MCP when the effective output contract gives it a public
+name. Author the tags with `tag(view.column, 'json:"-" selectorVisibility:"contract"')`
+and use the name from the MCP output contract in `Fields`. Datly validates
+the field before reading from the database and uses the normal sparse output
+filter. With the default HTTP contract, the field's Go and SQL aliases yield
+the standard unknown-field error.
+
 ## Preserve lifecycle inputs during response selection
 
 `Fields` projects SQL scalars and prunes relations by default. For a view whose

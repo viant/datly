@@ -69,6 +69,9 @@ type Session struct {
 	selectorFailure      error
 	selectorOwned        bool
 	Output
+
+	contractSelectorNames  map[*data.View]map[string]string
+	selectedContractFields map[*data.View]map[string][]int
 }
 
 func (s *Session) Init() error {

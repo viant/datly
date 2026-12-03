@@ -132,9 +132,31 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 				continue
 			}
 			for i, name := range names {
-				name = session.presentedSelectorName(view, name)
+				presentedName := session.presentedSelectorName(view, name)
+				resolved, ambiguous := resolveSelectorField(view, presentedName)
+				if kind == 0 && len(view.ContractSelectorFields) != 0 {
+					field, restricted, conflict := session.contractSelectorField(view, name)
+					ambiguous = ambiguous || conflict || (field != nil && resolved != nil)
+					if field != nil && !ambiguous {
+						// Output-only Fields affect the same stored row's mask.
+						canonical := strings.TrimSpace(name)
+						if effectiveFieldSelection(view, session.fieldSelection) != spec.FieldSelectionOutputOnly {
+							canonical = field.Column
+						}
+						names[i] = canonical
+						session.selectContractField(view, canonical, field.Index)
+						continue
+					}
+					if restricted && resolved == nil && !ambiguous {
+						cause := &dsql.UnknownProjectionColumnError{Column: name, RequestedColumn: name}
+						if owned := session.selectorError(view, cause, session.selectorOwned); owned != nil {
+							return nil, owned
+						}
+						return nil, invalidSelectorFieldCause(name, "unknown field in the declared source projection", cause)
+					}
+				}
+				name = presentedName
 				names[i] = name
-				resolved, ambiguous := resolveSelectorField(view, name)
 				if ambiguous {
 					failure := invalidSelectorField(name, "ambiguous public field").(*xresponse.Error)
 					if owned := session.selectorError(view, failure.Cause, session.selectorOwned); owned != nil {

@@ -19,6 +19,8 @@ func (s *Session) prepareSelectorPresentation(ctx context.Context) error {
 	s.selectorPresentation = make(map[*data.View][]data.SelectorField)
 	s.selectorOutputRoot = exec.PresentedSelectorOutputRoot(ctx, s.Component.Key)
 	s.publicOutputIndexes = nil
+	s.contractSelectorNames = nil
+	s.selectedContractFields = nil
 	if root := s.selectorOutputRoot; root != nil {
 		if s.OutputType != root.OutputType || s.fieldSelection != spec.FieldSelectionOutputOnly || s.Artifact.Root == nil || s.Artifact.Root.View.Spec.Name != root.View || s.Artifact.DirectOutput || s.Artifact.OutputViewField == root.Path[0] {
 			return fmt.Errorf("public output selection does not match reader root")
@@ -41,6 +43,20 @@ func (s *Session) prepareSelectorPresentation(ctx context.Context) error {
 			names, err := exec.PresentedSelectorFields(ctx, s.Component.Key, row, path)
 			if err != nil {
 				return err
+			}
+			if len(names) > 0 && len(plan.View.ContractSelectorFields) != 0 {
+				if s.contractSelectorNames == nil {
+					s.contractSelectorNames = make(map[*data.View]map[string]string)
+				}
+				visible := make(map[string]string)
+				for _, name := range names {
+					for _, field := range plan.View.ContractSelectorFields {
+						if name.GoName == field.GoName && reflect.DeepEqual(name.Index, field.Index) {
+							visible[field.GoName] = name.PublicName
+						}
+					}
+				}
+				s.contractSelectorNames[plan.View] = visible
 			}
 			aliases := map[string]string{}
 			for _, name := range names {
@@ -84,4 +100,31 @@ func (s *Session) presentedSelectorName(view *data.View, name string) string {
 		}
 	}
 	return name
+}
+
+// contractSelectorField resolves only opt-in identities. A different public
+// field may legitimately use one of these fields' storage names.
+func (s *Session) contractSelectorField(view *data.View, name string) (selected *data.ContractSelectorField, restricted, ambiguous bool) {
+	visible := s.contractSelectorNames[view]
+	for i := range view.ContractSelectorFields {
+		field := &view.ContractSelectorFields[i]
+		if (dsql.ProjectionNames{visible[field.GoName]}).Matches(name) {
+			if selected != nil {
+				return nil, false, true
+			}
+			selected = field
+		}
+		restricted = restricted || dsql.ProjectionNames(field.StorageNames).Matches(name)
+	}
+	return selected, restricted, false
+}
+
+func (s *Session) selectContractField(view *data.View, name string, index []int) {
+	if s.selectedContractFields == nil {
+		s.selectedContractFields = make(map[*data.View]map[string][]int)
+	}
+	if s.selectedContractFields[view] == nil {
+		s.selectedContractFields[view] = make(map[string][]int)
+	}
+	s.selectedContractFields[view][name] = index
 }

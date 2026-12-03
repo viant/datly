@@ -20,6 +20,7 @@ type outputSelection struct {
 	fieldSelection spec.FieldSelectionMode
 	selectors      invocationSelectors
 	responseFields map[*data.View]*dsql.ResponseFieldSelection
+	contractFields map[*data.View]map[string][]int
 	emptyViews     map[*data.View]bool
 	scopes         []structjson.FieldSelection
 }
@@ -34,7 +35,7 @@ func (s *Session) selectedOutput(selectors invocationSelectors) (dexec.OutputFie
 		}
 		return structjson.NewFieldFilter(s.OutputType, []structjson.FieldSelection{{Path: append([]string(nil), root.Path...), Indexes: s.publicOutputIndexes}})
 	}
-	selection := outputSelection{fieldSelection: s.fieldSelection, selectors: selectors, responseFields: s.responseFields}
+	selection := outputSelection{fieldSelection: s.fieldSelection, selectors: selectors, responseFields: s.responseFields, contractFields: s.selectedContractFields}
 	missingProof := false
 	for _, proof := range s.responseFields {
 		missingProof = missingProof || !proof.Evaluated()
@@ -86,6 +87,10 @@ func (s *outputSelection) view(plan *ViewPlan, path []string) error {
 		scope := structjson.FieldSelection{Path: append([]string(nil), path...)}
 		var columns []string
 		for _, name := range requested {
+			if index := s.contractFields[plan.View][name]; index != nil {
+				scope.Indexes = append(scope.Indexes, index)
+				continue
+			}
 			relation := false
 			for _, edge := range plan.Relations {
 				if strings.EqualFold(name, edge.Relation.Holder) {
