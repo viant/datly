@@ -17,6 +17,7 @@ import (
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
 	legacy "github.com/viant/xdatly/handler/response"
+	"github.com/viant/xdatly/handler/validator"
 )
 
 type wrapperErrorEnvelope struct{ legacy.Status }
@@ -163,4 +164,78 @@ func TestWrapperWholeBodyHTTPSchema(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, string(encoded), `"additionalProperties":false`)
 	}
+}
+
+type openWrapperHTTPInput struct {
+	Body []int `parameter:"Body,kind=body" jsonx:"wrapper=ids,wrapperUnknown=ignore"`
+}
+type openWrapperHTTPOutput struct {
+	legacy.Status `json:",inline"`
+	Violations    []*validator.Violation `json:"violations,omitempty"`
+}
+
+func TestOpenWrapperHTTPRequiredMemberUsesDeclaredViolation(t *testing.T) {
+	component := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Name: "OpenRecords"}, Settings: &spec.Settings{CaseFormat: "lc"}, Routes: []*spec.Route{{Method: "POST", Path: "/records"}}}
+	component.Parameters = []*spec.Parameter{{Name: "Status", Source: spec.BindSource{Kind: "output", Name: "status"}}, {Name: "Violations", Source: spec.BindSource{Kind: "output", Name: "violations"}}}
+	calls := 0
+	entry := (fixture{component: component, input: reflect.TypeFor[openWrapperHTTPInput](), output: reflect.TypeFor[openWrapperHTTPOutput](), execute: func(context.Context, handler.Invocation) (any, error) {
+		calls++
+		return &openWrapperHTTPOutput{Status: legacy.Status{Status: "ok"}}, nil
+	}}).registration(t)
+	runtime, err := druntime.NewRuntime([]*registry.RegisteredComponent{entry})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, runtime.Shutdown(context.Background())) })
+	h := gatewayhttp.NewHandler(runtime, nil, "open-wrapper-errors")
+	for _, body := range []string{`[]`, `[1]`, `{"ids":[],"creativeIds":[7]}`} {
+		req := httptest.NewRequest("POST", "/records", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+	}
+	require.Equal(t, 3, calls)
+	for _, body := range []string{`{"ids":"private-value"}`, `[1.5]`, `{"ids":[]} {}`} {
+		req := httptest.NewRequest("POST", "/records", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, 400, rec.Code, rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "violations", rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "private-value", rec.Body.String())
+	}
+	require.Equal(t, 3, calls)
+	for _, body := range []string{`{}`, `{"ids":null}`, `{"creativeIds":[7]}`} {
+		t.Run(body, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/records", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			require.Equal(t, 400, rec.Code, rec.Body.String())
+			require.Equal(t, 3, calls)
+			var wire map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &wire))
+			require.Equal(t, "error", wire["status"], rec.Body.String())
+			details, ok := wire["violations"].([]any)
+			require.True(t, ok, rec.Body.String())
+			require.Len(t, details, 1)
+			require.Subset(t, details[0], map[string]any{"field": "ids", "check": "required", "message": "ids is required"})
+		})
+	}
+}
+
+func TestOpenWrapperWholeBodyHTTPSchema(t *testing.T) {
+	entry := (fixture{input: reflect.TypeFor[openWrapperHTTPInput]()}).registration(t)
+	document, err := (openapi.Generator{}).Generate(context.Background(), documentRequest(entry))
+	require.NoError(t, err)
+	schema := document.Paths["/records"].Post.RequestBody.Content["application/json"].Schema
+	for _, branch := range schema.AnyOf {
+		if branch.Type == "object" {
+			require.Equal(t, []string{"ids"}, branch.Required)
+			require.NotNil(t, branch.AdditionalPropertiesAllowed)
+			require.True(t, *branch.AdditionalPropertiesAllowed)
+			require.False(t, branch.Properties["ids"].Nullable)
+			return
+		}
+	}
+	t.Fatal("wrapper object must be advertised")
 }

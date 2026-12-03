@@ -232,7 +232,7 @@ func (c *Compiler) Compile(input Input) (*Plan, error) {
 			selected.Field.ReflectedType = sourceType
 			schemaField = &selected
 		}
-		property, err := (&schemaProjector{rootInputTag: argument.bodyInputTag, field: schemaField, representation: argument.representation, docs: owner, schemas: argument.wireSchemas, wireType: argument.wireType, caseFormat: format, nativeBody: argument.sourceKind == "body" && !argument.customJSONBody}).argument(sourceType, argument.path, argument.publicName, argument.wireSchema)
+		property, err := (&schemaProjector{strictArguments: strictArguments, rootInputTag: argument.bodyInputTag, field: schemaField, representation: argument.representation, docs: owner, schemas: argument.wireSchemas, wireType: argument.wireType, caseFormat: format, nativeBody: argument.sourceKind == "body" && !argument.customJSONBody}).argument(sourceType, argument.path, argument.publicName, argument.wireSchema)
 		if err != nil {
 			return nil, fmt.Errorf("compile MCP tool %q argument %q: %w", name, argument.publicName, err)
 		}

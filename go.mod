@@ -22,7 +22,7 @@ require (
 	github.com/viant/sqlx v0.26.2-0.20261113032806-87f5818ff1ed
 	github.com/viant/structology v0.10.2-0.20261116121336-d1368d5fc29c
 	github.com/viant/structql v0.5.5-0.20261012183420-6a47e96ff5b5
-	github.com/viant/tagly v0.4.2-0.20261120031257-b562b1198c35
+	github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63
 	github.com/viant/velty v0.4.1-0.20260915052314-fca47c0595f8
 	github.com/viant/x v0.6.1-0.20261106041415-0487ec66884b
 	github.com/viant/xdatly v1.0.1-0.20261120212912-e82b9d2b3724
@@ -128,7 +128,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.2.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/viant/afs v1.30.1-0.20260914155934-90e95d483861
-	github.com/viant/bindly v0.5.1-0.20261124233754-ed0b94afa48f
+	github.com/viant/bindly v0.5.1-0.20261203100205-86f9d1e94dfc
 	github.com/viant/godiff v0.4.3-0.20260914060527-9f2005ca82e8
 	github.com/viant/jsonrpc v0.25.1
 	github.com/viant/scy v0.35.1-0.20260914041206-699e6c909726

@@ -304,7 +304,7 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 	}
 	if execErr != nil && !hasPublicBody {
 		message := dexec.ErrorMessage(execErr, statusCode)
-		legacy, applicable, err := contract.ErrorEnvelopeWithCause(message, statusCode, execErr)
+		legacy, applicable, err := contract.HTTPErrorEnvelopeWithCause(message, statusCode, execErr)
 		if err != nil {
 			h.writeOutputError(ctx, writer, err)
 			return

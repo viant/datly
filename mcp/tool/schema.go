@@ -16,14 +16,15 @@ import (
 )
 
 type schemaProjector struct {
-	nativeBody     bool
-	rootInputTag   reflect.StructTag
-	field          *xshape.JSONField
-	representation *xshape.Representation
-	docs           *docs.Snapshot
-	schemas        map[string]*spec.WireSchema
-	wireType       reflect.Type
-	caseFormat     string
+	nativeBody      bool
+	strictArguments bool
+	rootInputTag    reflect.StructTag
+	field           *xshape.JSONField
+	representation  *xshape.Representation
+	docs            *docs.Snapshot
+	schemas         map[string]*spec.WireSchema
+	wireType        reflect.Type
+	caseFormat      string
 }
 
 func schemaForType(t reflect.Type, _ map[reflect.Type]bool) (map[string]interface{}, error) {
@@ -175,7 +176,8 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 				if branch["type"] == "object" && policy.Wrapper != "" {
 					branch["properties"] = map[string]any{policy.Wrapper: cloneSchemaMap(arrayBranch)}
 					branch["required"] = []string{policy.Wrapper}
-					branch["additionalProperties"] = false
+					allowsExtras, _ := branch["additionalProperties"].(bool)
+					branch["additionalProperties"] = allowsExtras && !p.strictArguments
 				} else if branch["type"] == "object" {
 					if record, ok := items.(map[string]any); ok {
 						delete(branch, "type")

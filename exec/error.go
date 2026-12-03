@@ -42,21 +42,31 @@ func ErrorMessage(err error, status int) string {
 // pass the bounded output provenance projector; arbitrary diagnostics and
 // implementations of PublicMessage do not establish public authority.
 func WrapperValidationMessage(err error, status int) (string, bool) {
-	if status != http.StatusBadRequest {
+	return wrapperValidation(err, status).PublicMessage()
+}
+
+// WrapperRequiredMember returns the declared missing member for an opted-in
+// open whole body. The text and typed projections share the binding boundary.
+func WrapperRequiredMember(owner *bindly.BindingError, status int) (string, bool) {
+	if owner == nil || owner.In != "" {
 		return "", false
+	}
+	return wrapperValidation(owner, status).RequiredMember()
+}
+
+func wrapperValidation(err error, status int) *jsonx.WrapperError {
+	if status != http.StatusBadRequest {
+		return nil
 	}
 	owner, ok := err.(*bindly.BindingError)
 	if !ok || owner == nil || owner.Kind != "body" || owner.Name == "" || owner.Message != "" ||
 		(owner.Code != 0 && owner.Code != http.StatusBadRequest) {
-		return "", false
+		return nil
 	}
 	input, ok := owner.Unwrap().(*bindinput.Error)
 	if !ok || input == nil || (input.Code != 0 && input.Code != http.StatusBadRequest) {
-		return "", false
+		return nil
 	}
-	validation, ok := input.Cause.(*jsonx.WrapperError)
-	if !ok {
-		return "", false
-	}
-	return validation.PublicMessage()
+	validation, _ := input.Cause.(*jsonx.WrapperError)
+	return validation
 }

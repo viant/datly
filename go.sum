@@ -1135,6 +1135,8 @@ github.com/viant/bindly v0.5.1-0.20261121100530-40bc733089fc h1:yVLlz2y/5jjz1z4J
 github.com/viant/bindly v0.5.1-0.20261121100530-40bc733089fc/go.mod h1:EW0VJdpEj5HT7KIfP5ACy3CzUK801emt3ZMI8K6LqJI=
 github.com/viant/bindly v0.5.1-0.20261124233754-ed0b94afa48f h1:SmpvATvyGQm4TanBegnO6KDeBXnp04H6DdpCd7xydhU=
 github.com/viant/bindly v0.5.1-0.20261124233754-ed0b94afa48f/go.mod h1:EW0VJdpEj5HT7KIfP5ACy3CzUK801emt3ZMI8K6LqJI=
+github.com/viant/bindly v0.5.1-0.20261203100205-86f9d1e94dfc h1:LpFWck6OtkjnVwd6WXIlhKFPq9j8s40KfYWuRnqBy/g=
+github.com/viant/bindly v0.5.1-0.20261203100205-86f9d1e94dfc/go.mod h1:xkaosOXPjVZxYDMLty0EPBwgJB3DP0pDQPN8Tzog1ms=
 github.com/viant/gmetric v0.3.2 h1:zTdW9QrPk2P0i/do9fokxtHesFQCvYqIc5Yktzmyxtg=
 github.com/viant/gmetric v0.3.2/go.mod h1:3WGxSMCL+owUb0HewYXMLxkoen8e8MlX1Vd2C6tJ5qw=
 github.com/viant/godiff v0.4.3-0.20260914060527-9f2005ca82e8 h1:PCgpoW8IwGsYDs805dCXp25vLTWkakpfvIYll0Twir4=
@@ -1281,6 +1283,8 @@ github.com/viant/tagly v0.4.2-0.20261118043522-59b70f8850c5 h1:HqMX0b+7raf/SdcIr
 github.com/viant/tagly v0.4.2-0.20261118043522-59b70f8850c5/go.mod h1:PauQQkHmAvL5lFGr4gIgi+PE0aUPggBIBYN34sX2Oes=
 github.com/viant/tagly v0.4.2-0.20261120031257-b562b1198c35 h1:mghl3UY2cgTMapMDilXOmZvU/YlHdbI8Uht8+hIxwx0=
 github.com/viant/tagly v0.4.2-0.20261120031257-b562b1198c35/go.mod h1:6Ouh7p/TNXAaxh/WImC6/HLHhnhTcQ3lVlsg7RUUpW4=
+github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63 h1:eEJG/A3x4kJ+1cKgjA57lj9bikpwed0cqL+0+a0chqo=
+github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63/go.mod h1:6Ouh7p/TNXAaxh/WImC6/HLHhnhTcQ3lVlsg7RUUpW4=
 github.com/viant/toolbox v0.24.0/go.mod h1:OxMCG57V0PXuIP2HNQrtJf2CjqdmbrOx5EkMILuUhzM=
 github.com/viant/toolbox v0.34.5/go.mod h1:OxMCG57V0PXuIP2HNQrtJf2CjqdmbrOx5EkMILuUhzM=
 github.com/viant/toolbox v0.39.0 h1:za80N68bwfMNbdt9MbzegGY/4j6GWaMR2Pk/edl7jmI=

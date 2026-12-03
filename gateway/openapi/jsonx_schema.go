@@ -34,7 +34,10 @@ func (b *schemaBuilder) jsonxInputSchema(field reflect.StructField, original *op
 			closed := false
 			branch.Properties = openapi3.Schemas{wire.Wrapper: &array}
 			branch.Required = []string{wire.Wrapper}
-			branch.AdditionalPropertiesAllowed = &closed
+			branch.AdditionalPropertiesAllowed = alternative.AdditionalProperties
+			if branch.AdditionalPropertiesAllowed == nil {
+				branch.AdditionalPropertiesAllowed = &closed
+			}
 		} else if alternative.Type == "object" && original.Items != nil {
 			item := *original.Items
 			branch = &item

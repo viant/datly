@@ -10,6 +10,7 @@ import (
 	"github.com/viant/datly/spec"
 	"github.com/viant/x/shape"
 	legacyresponse "github.com/viant/xdatly/handler/response"
+	"github.com/viant/xdatly/handler/validator"
 	modernresponse "github.com/viant/xdatly/response"
 )
 
@@ -19,6 +20,7 @@ type errorEnvelope struct {
 	status     *shape.Accessor
 	message    *shape.Accessor
 	errors     *shape.Accessor
+	violations *shape.Accessor
 	readerView string
 	data       *shape.Accessor
 	dataType   reflect.Type
@@ -85,12 +87,15 @@ func compileErrorEnvelopeKind(input CompileInput, modern bool) (*errorEnvelope, 
 		}
 	}
 	result := &errorEnvelope{root: input.Type, status: status, message: message, errors: errors, readerView: errorReaderView(input.Component)}
+	if !modern {
+		result.violations = compileErrorViolations(input.Component, root, owner)
+	}
 	result.data, result.dataType = compileErrorData(input, root, owner, result.readerView)
 	if modern && result.data == nil {
 		return nil, nil
 	}
 	// Check writable authority once; this value is discarded, never retained.
-	if _, err = result.fresh("", []*legacyresponse.Error{{}}); err != nil {
+	if _, err = result.fresh("", []*legacyresponse.Error{{}}, nil); err != nil {
 		return nil, fmt.Errorf("compile legacy error output: %w", err)
 	}
 	return result, nil
@@ -116,6 +121,33 @@ func errorReaderView(component *spec.Component) string {
 		}
 	}
 	return root.Name
+}
+
+// Only a unique, direct declared validation output can receive binding violations.
+func compileErrorViolations(component *spec.Component, root reflect.Type, owner *shape.Type) *shape.Accessor {
+	var declared *spec.Parameter
+	for _, parameter := range spec.EffectiveParameters(component.Parameters) {
+		if parameter == nil || parameter.Source.Kind != "output" || parameter.Source.Name != "violations" {
+			continue
+		}
+		if declared != nil {
+			return nil
+		}
+		declared = parameter
+	}
+	if declared == nil {
+		return nil
+	}
+	name := strings.TrimSpace(declared.Name)
+	field, ok := root.FieldByName(name)
+	if !ok || len(field.Index) != 1 || field.PkgPath != "" || field.Type != reflect.TypeFor[[]*validator.Violation]() {
+		return nil
+	}
+	accessor, err := owner.Accessor(name)
+	if err != nil {
+		return nil
+	}
+	return accessor
 }
 
 // compileErrorData retains only one direct, declared executable reader slot.
@@ -215,7 +247,7 @@ func compileErrorData(input CompileInput, root reflect.Type, owner *shape.Type, 
 	return accessor, field.Type
 }
 
-func (e *errorEnvelope) fresh(message string, details any) (any, error) {
+func (e *errorEnvelope) fresh(message string, details any, violations []*validator.Violation) (any, error) {
 	root := e.root
 	if root.Kind() == reflect.Pointer {
 		root = root.Elem()
@@ -237,6 +269,11 @@ func (e *errorEnvelope) fresh(message string, details any) (any, error) {
 			return nil, err
 		}
 	}
+	if e.violations != nil && len(violations) > 0 {
+		if err := e.violations.Set(value.Interface(), violations); err != nil {
+			return nil, err
+		}
+	}
 	if e.root.Kind() == reflect.Pointer {
 		return value.Convert(e.root).Interface(), nil
 	}
@@ -249,7 +286,7 @@ func (p *Plan) ErrorEnvelope(message string) (any, bool, error) {
 	if p == nil || p.errorEnvelope == nil {
 		return nil, false, nil
 	}
-	value, err := p.errorEnvelope.fresh(message, nil)
+	value, err := p.errorEnvelope.fresh(message, nil, nil)
 	return value, true, err
 }
 
@@ -257,6 +294,16 @@ func (p *Plan) ErrorEnvelope(message string) (any, bool, error) {
 // declared legacy output. message and statusCode are already selected public
 // values; unsupported cause graphs retain the plain ErrorEnvelope behavior.
 func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause error) (any, bool, error) {
+	return p.errorEnvelopeWithCause(message, statusCode, cause, false)
+}
+
+// HTTPErrorEnvelopeWithCause uses the route's declared violation output for
+// an explicitly open body wrapper's missing member.
+func (p *Plan) HTTPErrorEnvelopeWithCause(message string, statusCode int, cause error) (any, bool, error) {
+	return p.errorEnvelopeWithCause(message, statusCode, cause, true)
+}
+
+func (p *Plan) errorEnvelopeWithCause(message string, statusCode int, cause error, httpBindingViolations bool) (any, bool, error) {
 	if p != nil {
 		if classified, ok := readerlookup.Fallback(cause, statusCode); ok {
 			plan := p.errorEnvelope
@@ -264,7 +311,7 @@ func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause erro
 				plan = p.lookupErrorEnvelope
 			}
 			if plan != nil {
-				value, err := plan.fresh(classified.Message, nil)
+				value, err := plan.fresh(classified.Message, nil, nil)
 				return value, true, err
 			}
 		}
@@ -277,7 +324,7 @@ func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause erro
 	// and deliberately does not inspect private causes or structured objects.
 	if direct, ok := cause.(*legacyresponse.Error); ok && direct != nil &&
 		direct.Code >= 400 && direct.Code < 500 && direct.Code == statusCode && direct.Message != "" {
-		value, err := p.errorEnvelope.fresh(direct.Message, []string{direct.Message})
+		value, err := p.errorEnvelope.fresh(direct.Message, []string{direct.Message}, nil)
 		return value, true, err
 	}
 	readerView := p.errorEnvelope.readerView
@@ -285,10 +332,10 @@ func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause erro
 		readerView = sourceReaderView(cause)
 	}
 	if diagnostic, ok := readfailure.Message(cause, statusCode, readerView); ok {
-		value, err := p.errorEnvelope.fresh(diagnostic, []string{diagnostic})
+		value, err := p.errorEnvelope.fresh(diagnostic, []string{diagnostic}, nil)
 		return value, true, err
 	}
-	details, projectedMessage, ok := projectBindingErrors(cause, statusCode, readerView)
+	details, projectedMessage, requiredMember, ok := projectBindingErrors(cause, statusCode, readerView)
 	if !ok {
 		return p.ErrorEnvelope(message)
 	}
@@ -302,7 +349,13 @@ func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause erro
 			}
 		}
 	}
-	value, err := p.errorEnvelope.fresh(message, detailsValue(details))
+	var violations []*validator.Violation
+	if httpBindingViolations && p.errorEnvelope.violations != nil && requiredMember != "" {
+		validation := validator.NewValidation()
+		validation.Append(requiredMember, requiredMember, nil, "required", requiredMember+" is required")
+		violations = validation.Violations
+	}
+	value, err := p.errorEnvelope.fresh(message, detailsValue(details), violations)
 	return value, true, err
 }
 func detailsValue(details []*legacyresponse.Error) any {

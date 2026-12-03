@@ -26,32 +26,37 @@ type bindingBranch struct {
 	verifier, hasVerifier bool
 }
 
-func projectBindingErrors(cause error, status int, readerView string) (result []*legacy.Error, message string, ok bool) {
+func projectBindingErrors(cause error, status int, readerView string) (result []*legacy.Error, message, requiredMember string, ok bool) {
 	// Foreign Unwrap implementations are not trusted to be well behaved.
 	defer func() {
 		if recover() != nil {
 			result = nil
-			message = ""
+			message, requiredMember = "", ""
 			ok = false
 		}
 	}()
 	if entries, matched := maskedComponentServerError(cause, status, readerView); matched {
-		return entries, http.StatusText(status), true
+		return entries, http.StatusText(status), "", true
 	}
 	remaining := 128
 	branch, valid := readBindingBranch(cause, &remaining)
 	if !valid {
-		return nil, "", false
+		return nil, "", "", false
 	}
 	if branch.hasVerifier {
-		return branch.projectOpaqueVerifier(status, readerView)
+		result, message, ok = branch.projectOpaqueVerifier(status, readerView)
+		return result, message, "", ok
 	}
 	if branch.hasNominal {
-		return branch.projectNominal(status, readerView)
+		result, message, ok = branch.projectNominal(status, readerView)
+		return result, message, "", ok
 	}
 	approvedMessage, _ := branch.failureMessage(status)
 	result, ok = branch.project(status, approvedMessage)
-	return result, "", ok
+	if ok && !branch.group {
+		requiredMember, _ = dexec.WrapperRequiredMember(branch.owner, status)
+	}
+	return result, "", requiredMember, ok
 }
 
 func readBindingBranch(err error, remaining *int) (*bindingBranch, bool) {

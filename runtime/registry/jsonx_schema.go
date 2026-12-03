@@ -41,7 +41,11 @@ func JSONXInputSchema(field reflect.StructField) (*spec.WireSchema, error) {
 	if domain.Object || domain.Wrapper != "" {
 		// Consumers replace this branch with the same typed record used by
 		// the array items, or wrap the array under the declared Wrapper member.
-		result.AnyOf = append(result.AnyOf, &spec.WireSchema{Type: "object"})
+		branch := &spec.WireSchema{Type: "object"}
+		if domain.Wrapper != "" {
+			branch.AdditionalProperties = &domain.WrapperIgnoresUnknown
+		}
+		result.AnyOf = append(result.AnyOf, branch)
 	}
 	// null=omit alone does not replace the destination's normal representation.
 	return result, nil
