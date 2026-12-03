@@ -172,16 +172,26 @@ func (g *generator) forEachParam(parameters state.Parameters, iterator func(para
 
 func (g *generator) viewParameters(ctx context.Context, aView *view.View, component *ComponentSchema) ([]*openapi.Parameter, error) {
 	parameters := make([]*openapi.Parameter, 0)
-	for _, param := range aView.Template.Parameters {
-		converted, ok, err := g.convertParam(ctx, component, param, "")
-		if err != nil {
-			return nil, err
-		}
+	if aView == nil {
+		return parameters, nil
+	}
+	// Cube/report-compose views can be registered with a nil Template; OpenAPI
+	// generation must tolerate that instead of panicking on aggregate specs.
+	if aView.Template != nil {
+		for _, param := range aView.Template.Parameters {
+			converted, ok, err := g.convertParam(ctx, component, param, "")
+			if err != nil {
+				return nil, err
+			}
 
-		if !ok {
-			continue
+			if !ok {
+				continue
+			}
+			parameters = append(parameters, converted...)
 		}
-		parameters = append(parameters, converted...)
+	}
+	if aView.Selector == nil {
+		return parameters, nil
 	}
 	if err := g.appendBuiltInParam(ctx, &parameters, component, aView.Selector.CriteriaParameter); err != nil {
 		return nil, err
@@ -340,12 +350,18 @@ func (g *generator) convertParam(ctx context.Context, component *ComponentSchema
 }
 
 func (g *generator) getAllViewsParameters(ctx context.Context, component *ComponentSchema, aView *view.View) ([]*openapi.Parameter, error) {
+	if aView == nil {
+		return nil, nil
+	}
 	params, err := g.viewParameters(ctx, aView, component)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, relation := range aView.With {
+		if relation == nil || relation.Of == nil {
+			continue
+		}
 		relationParams, err := g.getAllViewsParameters(ctx, component, &relation.Of.View)
 		if err != nil {
 			return nil, err

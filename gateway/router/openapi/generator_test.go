@@ -53,6 +53,47 @@ func TestGeneratorTopLevel_Table(t *testing.T) {
 		}
 	})
 
+	t.Run("aggregate tolerates nil template views", func(t *testing.T) {
+		control := &version.Control{}
+		healthy := newTestComponent(t)
+		healthy.Method = http.MethodGet
+		healthy.Path.Method = http.MethodGet
+		healthy.Path.URI = "/v1/api/meta/openapi/platform/campaign"
+		healthy.View = &view.View{Name: "campaign", Template: &view.Template{}, Selector: &view.Config{}}
+		healthy.Output.Type = state.Type{Schema: state.NewSchema(reflect.TypeOf(struct{ ID int }{}))}
+
+		cubeCompose := newTestComponent(t)
+		cubeCompose.Method = http.MethodPost
+		cubeCompose.Path.Method = http.MethodPost
+		cubeCompose.Path.URI = "/v1/api/vendors/cube/compose"
+		// Prod panic repro: compose views can surface with Template == nil.
+		cubeCompose.View = &view.View{Name: "vendor#cubeCompose"}
+		cubeCompose.Output.Type = state.Type{Schema: state.NewSchema(reflect.TypeOf(struct{ ID int }{}))}
+
+		providers := []*repository.Provider{
+			repository.NewProvider(healthy.Path, control, func(ctx context.Context, opts ...repository.Option) (*repository.Component, error) {
+				return healthy, nil
+			}),
+			repository.NewProvider(cubeCompose.Path, control, func(ctx context.Context, opts ...repository.Option) (*repository.Component, error) {
+				return cubeCompose, nil
+			}),
+		}
+
+		spec, err := GenerateOpenAPI3Spec(ctx, &repository.Service{}, info, providers...)
+		if err != nil {
+			t.Fatalf("unexpected aggregate generation error: %v", err)
+		}
+		if spec == nil || spec.Paths == nil {
+			t.Fatalf("expected non-nil aggregate paths")
+		}
+		if _, ok := spec.Paths[healthy.Path.URI]; !ok {
+			t.Fatalf("expected healthy path %s in aggregate spec", healthy.Path.URI)
+		}
+		if _, ok := spec.Paths[cubeCompose.Path.URI]; !ok {
+			t.Fatalf("expected cube compose path %s in aggregate spec", cubeCompose.Path.URI)
+		}
+	})
+
 	t.Run("marshal generated spec response keys", func(t *testing.T) {
 		control := &version.Control{}
 		comp := newTestComponent(t)
@@ -168,6 +209,35 @@ func TestGeneratorHelpersMore_Table(t *testing.T) {
 		}
 	})
 
+	t.Run("view parameters nil view and nil template", func(t *testing.T) {
+		comp := &ComponentSchema{component: &repository.Component{}, schemas: NewContainer()}
+		params, err := g.viewParameters(context.Background(), nil, comp)
+		if err != nil {
+			t.Fatalf("unexpected nil-view error: %v", err)
+		}
+		if len(params) != 0 {
+			t.Fatalf("expected no params for nil view")
+		}
+
+		// Matches prod cube/report-compose views that register with Template == nil.
+		v := &view.View{Name: "vendor#cubeCompose", Selector: &view.Config{}}
+		params, err = g.viewParameters(context.Background(), v, comp)
+		if err != nil {
+			t.Fatalf("unexpected nil-template error: %v", err)
+		}
+		if len(params) != 0 {
+			t.Fatalf("expected no params for nil template")
+		}
+
+		params, err = g.viewParameters(context.Background(), &view.View{Name: "noSelector"}, comp)
+		if err != nil {
+			t.Fatalf("unexpected nil-selector error: %v", err)
+		}
+		if len(params) != 0 {
+			t.Fatalf("expected no params for nil selector")
+		}
+	})
+
 	t.Run("get all views params empty with relation", func(t *testing.T) {
 		comp := &ComponentSchema{component: &repository.Component{}, schemas: NewContainer()}
 		v := &view.View{Template: &view.Template{}, Selector: &view.Config{}, With: []*view.Relation{{Of: &view.ReferenceView{View: view.View{Template: &view.Template{}, Selector: &view.Config{}}}}}}
@@ -177,6 +247,34 @@ func TestGeneratorHelpersMore_Table(t *testing.T) {
 		}
 		if len(params) != 0 {
 			t.Fatalf("expected no params")
+		}
+	})
+
+	t.Run("get all views params tolerates nil view and broken relations", func(t *testing.T) {
+		comp := &ComponentSchema{component: &repository.Component{}, schemas: NewContainer()}
+		params, err := g.getAllViewsParameters(context.Background(), comp, nil)
+		if err != nil {
+			t.Fatalf("unexpected nil-view error: %v", err)
+		}
+		if len(params) != 0 {
+			t.Fatalf("expected no params for nil view")
+		}
+
+		v := &view.View{
+			Template: &view.Template{},
+			Selector: &view.Config{},
+			With: []*view.Relation{
+				nil,
+				{Of: nil},
+				{Of: &view.ReferenceView{View: view.View{Name: "childNoTemplate"}}},
+			},
+		}
+		params, err = g.getAllViewsParameters(context.Background(), comp, v)
+		if err != nil {
+			t.Fatalf("unexpected broken-relation error: %v", err)
+		}
+		if len(params) != 0 {
+			t.Fatalf("expected no params for broken relations")
 		}
 	})
 
