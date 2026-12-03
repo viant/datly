@@ -14,7 +14,9 @@ import (
 const ConnectorDSNCheck = "datly_connector_dsn"
 
 func init() {
-	govalidator.Register(ConnectorDSNCheck, newConnectorDSNCheck)
+	govalidator.RegisterWithDependencies(ConnectorDSNCheck, newConnectorDSNCheck, func(_ *govalidator.Field, check *govalidator.Check) ([]string, error) {
+		return check.Parameters, nil
+	})
 }
 
 func newConnectorDSNCheck(_ *govalidator.Field, check *govalidator.Check) (govalidator.IsValid, error) {

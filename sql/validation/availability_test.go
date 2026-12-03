@@ -93,3 +93,29 @@ func TestFrameworkAvailabilityPreflightsWholeBatch(t *testing.T) {
 		t.Fatalf("ordinary registration changed: result=%v error=%v calls=%d", result, err, calls)
 	}
 }
+
+func TestConnectorDSNWithDeferredBindingInsert(t *testing.T) {
+	type binding struct {
+		ConnectorID *int   `sqlx:"connector_id,required"`
+		Dialect     string `sqlx:"driver"`
+		Secret      string `sqlx:"secret_ref"`
+		DSN         string `sqlx:"dsn" validate:"datly_connector_dsn(Dialect,Secret)"`
+	}
+	validator := dml.NewData(sqlite.New(t).DB).FrameworkValidator()
+	policy := xhandler.ValidationOptions{Action: xhandler.WriteInsert, Shallow: true, DeferredFields: fields{"ConnectorID": true}}
+	for _, tc := range []struct {
+		dsn     string
+		invalid bool
+	}{
+		{":memory:", false},
+		{"bigquery://project/dataset", true},
+	} {
+		result, err := validator.Validate(t.Context(), &binding{Dialect: "sqlite", DSN: tc.dsn}, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Failed != tc.invalid || (tc.invalid && (len(result.Violations) != 1 || result.Violations[0].Check != validation.ConnectorDSNCheck)) {
+			t.Fatalf("dsn %q: unexpected validation result %+v", tc.dsn, result)
+		}
+	}
+}
