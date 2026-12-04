@@ -361,19 +361,30 @@ func (s *Service) bindRelations(ctx context.Context, session *Session, input ref
 }
 
 func (s *Service) bindRelationsScheduled(scheduler *relationScheduler, session *Session, input reflect.Value, binder xhandler.Binder, selectors invocationSelectors, collector *rcollector.Collector) error {
-	return scheduler.Run(s.relationWork(session, input, binder, selectors, collector))
+	return scheduler.run(s.relationWork(session, input, binder, selectors, collector, session.relationDependencies))
 }
 
-func (s *Service) relationWork(session *Session, input reflect.Value, binder xhandler.Binder, selectors invocationSelectors, collector *rcollector.Collector) []relationWork {
+func (s *Service) relationWork(session *Session, input reflect.Value, binder xhandler.Binder, selectors invocationSelectors, collector *rcollector.Collector, dependencies *relationDependencies) relationWorkGroup {
 	if collector == nil {
-		return nil
+		return relationWorkGroup{}
 	}
 	children := session.relationCollectors(collector, selectorStatelet(collector.View(), selectors.forView(collector.View()), session.fieldSelection))
-	work := make([]relationWork, 0, len(children))
-	for _, child := range children {
-		child := child
+	batch := relationWorkGroup{work: make([]relationWork, 0, len(children))}
+	var selected map[string]int
+	if dependencies != nil && len(dependencies.after) != 0 {
+		selected = make(map[string]int, len(children))
+	}
+	for i, child := range children {
+		var childDependencies *relationDependencies
+		if dependencies != nil {
+			holder := child.Relation().Holder
+			childDependencies = dependencies.children[holder]
+			if selected != nil {
+				selected[holder] = i
+			}
+		}
 		pending := false
-		work = append(work, relationWork{
+		batch.work = append(batch.work, relationWork{
 			run: func(ctx context.Context) (err error) {
 				childView := child.View()
 				childPlan := session.Artifact.ViewPlanFor(childView)
@@ -404,8 +415,8 @@ func (s *Service) relationWork(session *Session, input reflect.Value, binder xha
 				child.Fetched()
 				return nil
 			},
-			children: func() []relationWork {
-				return s.relationWork(session, input, binder, selectors, child)
+			children: func() relationWorkGroup {
+				return s.relationWork(session, input, binder, selectors, child, childDependencies)
 			},
 			complete: func(context.Context) error { return child.RebindToParent() },
 			finish: func(error) {
@@ -417,7 +428,16 @@ func (s *Service) relationWork(session *Session, input reflect.Value, binder xha
 			skip: child.Unlock,
 		})
 	}
-	return work
+	if selected != nil {
+		for i, child := range children {
+			for _, prerequisite := range dependencies.after[child.Relation().Holder] {
+				if index, ok := selected[prerequisite]; ok {
+					batch.edges = append(batch.edges, relationEdge{dependent: i, prerequisite: index})
+				}
+			}
+		}
+	}
+	return batch
 }
 
 func (s *Service) relationConcurrency() int {

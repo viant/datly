@@ -23,6 +23,7 @@ import (
 	mcpserver "github.com/viant/datly/mcp/server"
 	authprovider "github.com/viant/datly/runtime/auth/provider"
 	handlerprovider "github.com/viant/datly/runtime/handler/provider"
+	sqlreader "github.com/viant/datly/sql/reader"
 	"github.com/viant/datly/standalone/config"
 	"github.com/viant/mcp/server/auth"
 	"github.com/viant/x"
@@ -53,6 +54,10 @@ type Options struct {
 	// A caller-selected output contract takes precedence over this static
 	// representation under the runtime's existing presentation rules.
 	LinkedOutputRepresentations map[dexec.ComponentTarget]*xshape.Representation
+	// ReaderRelationDependencies supplies static sibling ordering to the
+	// linked reader selected by each exact component and route. The reader
+	// plan is shared by all routes of that component.
+	ReaderRelationDependencies map[dexec.ComponentTarget][]sqlreader.RelationDependency
 	// Deprecated: MCP calls do not require component wire metadata. Setting
 	// this option fails MCP construction; use server-owned resource resolution.
 	RequireComponentBinding bool
@@ -168,7 +173,7 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 		options.LinkedArtifact = &artifact
 	}
 	s := &Server{httpMiddleware: options.HTTPMiddleware, source: &source{authorizationProviders: maps.Clone(options.AuthorizationProviders), Workspace: options.Workspace, config: options.Config, resources: options.Resources, holders: append([]any(nil), options.Holders...), invocationLogger: options.InvocationLogger, invocationDiffer: options.InvocationDiffer, invocationMessageBus: options.InvocationMessageBus, providers: providers, requireLinked: options.RequireLinked || options.Holders != nil,
-		linkedArtifact: options.LinkedArtifact, linkedOutputRepresentations: maps.Clone(options.LinkedOutputRepresentations), requireComponentBinding: options.RequireComponentBinding, toolMetadata: options.ToolMetadata}, done: make(chan struct{}), ready: make(chan struct{}), mcpResourceAuthorizer: options.MCPResourceAuthorizer, mcpBackendForFrontend: options.MCPBackendForFrontend}
+		linkedArtifact: options.LinkedArtifact, linkedOutputRepresentations: maps.Clone(options.LinkedOutputRepresentations), readerRelationDependencies: cloneReaderRelationDependencies(options.ReaderRelationDependencies), requireComponentBinding: options.RequireComponentBinding, toolMetadata: options.ToolMetadata}, done: make(chan struct{}), ready: make(chan struct{}), mcpResourceAuthorizer: options.MCPResourceAuthorizer, mcpBackendForFrontend: options.MCPBackendForFrontend}
 	s.source.codecFactories, err = normalizeCodecs(options.Codecs)
 	if err != nil {
 		return nil, err

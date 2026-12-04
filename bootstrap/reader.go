@@ -42,6 +42,7 @@ type ReaderRuntimeConfig struct {
 	ReadCaches               map[string]cache.Cache
 	CacheSettings            map[string]*spec.CacheSettings
 	RelationFetchConcurrency int
+	RelationDependencies     []sqlreader.RelationDependency
 }
 
 // ReaderCompilation returns the compiled reader products, if the component
@@ -105,7 +106,7 @@ func (c *CompiledReader) NewExecution(config ReaderRuntimeConfig) (exec.Reader, 
 	}
 	return sqlreader.NewExecution(sqlreader.Config{
 		Component: c.component, InputType: c.inputType, OutputType: c.outputType,
-		Plan: c.plan, SQL: config.SQL, ReadCaches: readCaches,
+		Plan: c.plan, SQL: config.SQL, ReadCaches: readCaches, RelationDependencies: config.RelationDependencies,
 	}, options...)
 }
 

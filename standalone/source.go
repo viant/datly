@@ -24,6 +24,7 @@ import (
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/runtime/auth"
 	"github.com/viant/datly/spec"
+	sqlreader "github.com/viant/datly/sql/reader"
 	"github.com/viant/datly/standalone/config"
 	"github.com/viant/datly/typecatalog"
 	"github.com/viant/sqlx/io/read/cache/aerospike"
@@ -60,6 +61,7 @@ type source struct {
 	logger                  *slog.Logger
 
 	linkedOutputRepresentations map[exec.ComponentTarget]*xshape.Representation
+	readerRelationDependencies  map[exec.ComponentTarget][]sqlreader.RelationDependency
 }
 
 func (s *source) compile(ctx context.Context, types *typecatalog.Catalog) (*application.Build, error) {
@@ -67,6 +69,12 @@ func (s *source) compile(ctx context.Context, types *typecatalog.Catalog) (*appl
 		linked := s.config.GoBootstrap
 		if linked == nil || len(linked.Packages) == 0 || (!linked.LinkedOnly && !linked.EagerComponents) {
 			return nil, fmt.Errorf("linked output representations require GoBootstrap linked-only or eager components")
+		}
+	}
+	if len(s.readerRelationDependencies) != 0 {
+		linked := s.config.GoBootstrap
+		if linked == nil || len(linked.Packages) == 0 || (!linked.LinkedOnly && !linked.EagerComponents) {
+			return nil, fmt.Errorf("reader relation dependencies require GoBootstrap linked-only or eager components")
 		}
 	}
 	if s.config.GoBootstrap != nil && s.config.GoBootstrap.EagerComponents {
@@ -160,6 +168,9 @@ func (s *source) buildIndexed(snapshot *bootstrapindex.Snapshot, materializer bo
 		}
 	}
 	preload := map[string]spec.Key{}
+	for target := range s.readerRelationDependencies {
+		preload[target.Component.String()] = target.Component
+	}
 	if s.config.Warmup != nil {
 		for _, entry := range entries {
 			if entry.Warmup || hasWarmupConfiguration(entry.Component) || hasDelegatedWarmupTarget(entry.Component) {
@@ -252,6 +263,9 @@ func (s *source) compileLinked(ctx context.Context, types *typecatalog.Catalog) 
 		byKey[key] = &linkedComponent{component: component, source: linked}
 	}
 	if err := s.bindLinkedOutputRepresentations(byKey); err != nil {
+		return nil, err
+	}
+	if err := s.validateReaderRelationTargets(byKey); err != nil {
 		return nil, err
 	}
 	components := make([]*spec.Component, 0, len(byKey))
@@ -398,6 +412,9 @@ func (s *source) compileEager(ctx context.Context, types *typecatalog.Catalog) (
 		order = append(order, key)
 	}
 	if err := s.bindLinkedOutputRepresentations(byKey); err != nil {
+		return nil, err
+	}
+	if err := s.validateReaderRelationTargets(byKey); err != nil {
 		return nil, err
 	}
 	sort.Strings(order)

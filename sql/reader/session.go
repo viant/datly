@@ -32,6 +32,7 @@ type Output struct {
 // Session contains only SQL reader execution state. Input binding, transport,
 // handler capabilities, and registration remain runtime concerns.
 type Session struct {
+	relationDependencies *relationDependencies
 	emptyLookup          *emptyLookupPlan
 	fieldSelection       spec.FieldSelectionMode
 	selectorPresentation map[*data.View][]data.SelectorField

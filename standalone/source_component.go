@@ -175,11 +175,14 @@ func (c *sourceComponent) Configure(ctx context.Context, artifact *report.Compon
 			result.Providers = append(result.Providers, views)
 		}
 	}
+	dependencies := c.source.relationDependenciesFor(component.Key)
 	if reader := artifact.ReaderCompilation(); reader != nil {
-		result.Reader, err = reader.NewExecution(bootstrap.ReaderRuntimeConfig{CacheIdentity: c.source.connections.CacheIdentity(), SQL: c.source.connections.SQL, Aerospike: &c.source.caches, CacheSettings: c.source.config.Caches})
+		result.Reader, err = reader.NewExecution(bootstrap.ReaderRuntimeConfig{CacheIdentity: c.source.connections.CacheIdentity(), SQL: c.source.connections.SQL, Aerospike: &c.source.caches, CacheSettings: c.source.config.Caches, RelationDependencies: dependencies})
 		if err != nil {
 			return result, err
 		}
+	} else if len(dependencies) != 0 {
+		return result, fmt.Errorf("reader relation dependencies require a native reader for %s", component.Key.String())
 	}
 	if artifact.HasLinkedHandler() && component.Settings != nil && component.Settings.DefaultConnector != "" {
 		connection, err := c.source.connections.SQL.Resolve(ctx, component.Settings.DefaultConnector)

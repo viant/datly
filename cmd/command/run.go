@@ -12,6 +12,7 @@ import (
 	"github.com/viant/bindly/locator"
 	"github.com/viant/datly/exec"
 	gateway "github.com/viant/datly/gateway/http"
+	sqlreader "github.com/viant/datly/sql/reader"
 	"github.com/viant/datly/standalone"
 	"github.com/viant/datly/standalone/config"
 	"github.com/viant/mcp-protocol/authorization"
@@ -35,6 +36,8 @@ type Service struct {
 	LinkedArtifact        *exec.LinkedArtifact
 	// LinkedOutputRepresentations supplies static linked output contracts to standalone.
 	LinkedOutputRepresentations map[exec.ComponentTarget]*xshape.Representation
+	// ReaderRelationDependencies passes trusted sibling ordering to the standalone host.
+	ReaderRelationDependencies map[exec.ComponentTarget][]sqlreader.RelationDependency
 	// Deprecated: passed through to the runtime, which rejects mandatory MCP
 	// component wire binding. Use server-owned resource resolution instead.
 	RequireComponentBinding bool
@@ -93,7 +96,7 @@ func (s Service) Run(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		cfg.MCP.Authorization = s.MCPAuthorization
 	}
-	server, err := standalone.New(ctx, standalone.Options{AuthorizationProviders: s.AuthorizationProviders, HTTPMiddleware: s.HTTPMiddleware, MCPBackendForFrontend: s.MCPBackendForFrontend, LinkedArtifact: s.LinkedArtifact, LinkedOutputRepresentations: s.LinkedOutputRepresentations, RequireComponentBinding: s.RequireComponentBinding, Config: cfg, Registry: s.Registry, Workspace: s.Workspace, Holders: s.Holders, Providers: s.Providers, InvocationLogger: s.InvocationLogger, InvocationDiffer: s.InvocationDiffer, DefaultAuthenticator: s.DefaultAuthenticator, RequireLinked: true, Diagnostics: stderr})
+	server, err := standalone.New(ctx, standalone.Options{AuthorizationProviders: s.AuthorizationProviders, HTTPMiddleware: s.HTTPMiddleware, MCPBackendForFrontend: s.MCPBackendForFrontend, LinkedArtifact: s.LinkedArtifact, LinkedOutputRepresentations: s.LinkedOutputRepresentations, ReaderRelationDependencies: s.ReaderRelationDependencies, RequireComponentBinding: s.RequireComponentBinding, Config: cfg, Registry: s.Registry, Workspace: s.Workspace, Holders: s.Holders, Providers: s.Providers, InvocationLogger: s.InvocationLogger, InvocationDiffer: s.InvocationDiffer, DefaultAuthenticator: s.DefaultAuthenticator, RequireLinked: true, Diagnostics: stderr})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

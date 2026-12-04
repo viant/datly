@@ -182,7 +182,7 @@ func indirectProjectionType(t reflect.Type) reflect.Type {
 }
 
 func (s *Service) projectionRelationSession(source *Session) *Session {
-	return &Session{Component: source.Component, InputType: source.InputType, OutputType: source.OutputType, Artifact: source.Artifact, SQL: source.SQL, ReadCaches: source.ReadCaches, Parameters: source.Parameters, RefreshCache: source.RefreshCache, CacheOnly: source.CacheOnly, QueryScope: source.QueryScope, ForUpdate: append([]string(nil), source.ForUpdate...), recorder: source.recorder, metricScope: source.metricScope, observations: source.observations, pendingScope: source.pendingScope}
+	return &Session{relationDependencies: source.relationDependencies, Component: source.Component, InputType: source.InputType, OutputType: source.OutputType, Artifact: source.Artifact, SQL: source.SQL, ReadCaches: source.ReadCaches, Parameters: source.Parameters, RefreshCache: source.RefreshCache, CacheOnly: source.CacheOnly, QueryScope: source.QueryScope, ForUpdate: append([]string(nil), source.ForUpdate...), recorder: source.recorder, metricScope: source.metricScope, observations: source.observations, pendingScope: source.pendingScope}
 }
 
 func (g *projectionGraph) Load(ctx context.Context, rows any) (any, error) {

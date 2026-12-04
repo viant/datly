@@ -132,9 +132,9 @@ func TestRelationScheduler_RecursiveCompletionAndBound(t *testing.T) {
 				}
 				return relationWork{
 					run: phase,
-					children: func() []relationWork {
+					children: func() relationWorkGroup {
 						if depth == 0 {
-							return nil
+							return relationWorkGroup{}
 						}
 						descendants.Store(3)
 						children := make([]relationWork, 3)
@@ -144,7 +144,7 @@ func TestRelationScheduler_RecursiveCompletionAndBound(t *testing.T) {
 							child.finish = func(err error) { finish(err); descendantsDone.Add(1) }
 							children[i] = child
 						}
-						return children
+						return relationWorkGroup{work: children}
 					},
 					complete: func(ctx context.Context) error {
 						if descendants.Load() != descendantsDone.Load() {
@@ -175,7 +175,7 @@ func TestRelationScheduler_ParentCompletionDoesNotWaitForUnrelatedBranch(t *test
 	release := make(chan struct{})
 	parentDone := make(chan struct{})
 	work := []relationWork{{
-		children: func() []relationWork { return []relationWork{{}} },
+		children: func() relationWorkGroup { return relationWorkGroup{work: []relationWork{{}}} },
 		complete: func(context.Context) error { close(parentDone); return nil },
 	}, {run: func(ctx context.Context) error {
 		close(blocked)
@@ -235,14 +235,14 @@ func TestRelationScheduler_RecursiveFailureCleanup(t *testing.T) {
 					child.run = func(ctx context.Context) error { _ = childRun(ctx); return fail() }
 				} else if phase == "children" {
 					// Child discovery has no error return; failure here is a panic.
-					child.children = func() []relationWork { panic("child discovery failed") }
+					child.children = func() relationWorkGroup { panic("child discovery failed") }
 				} else if phase == "complete" {
 					child.complete = func(context.Context) error { return fail() }
 				} else {
 					finish := child.finish
 					child.finish = func(err error) { finish(err); panic("cleanup failed") }
 				}
-				parent.children = func() []relationWork { return []relationWork{child, sibling} }
+				parent.children = func() relationWorkGroup { return relationWorkGroup{work: []relationWork{child, sibling}} }
 				var parentCompleted bool
 				parent.complete = func(context.Context) error { parentCompleted = true; return nil }
 				if err := scheduler.Run([]relationWork{parent}); err == nil {
@@ -276,8 +276,8 @@ func TestRelationScheduler_NestedFailureJoinsBeforeParentCleanup(t *testing.T) {
 			var active, cleaned, skipped atomic.Int32
 			var parentCleaned, parentCompleted, cleanedEarly bool
 			parent := relationWork{
-				children: func() []relationWork {
-					return []relationWork{{
+				children: func() relationWorkGroup {
+					return relationWorkGroup{work: []relationWork{{
 						run: func(ctx context.Context) error {
 							select {
 							case <-entered:
@@ -299,7 +299,7 @@ func TestRelationScheduler_NestedFailureJoinsBeforeParentCleanup(t *testing.T) {
 							return ctx.Err()
 						},
 						finish: func(error) { cleaned.Add(1) },
-					}, {skip: func() { skipped.Add(1) }}}
+					}, {skip: func() { skipped.Add(1) }}}}
 				},
 				complete: func(context.Context) error { parentCompleted = true; return nil },
 				finish: func(error) {

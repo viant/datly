@@ -11,12 +11,22 @@ const defaultRelationFetchConcurrency = 4
 
 type relationWork struct {
 	run      func(context.Context) error
-	children func() []relationWork
+	children func() relationWorkGroup
 	complete func(context.Context) error
 	// finish releases started work after descendants finish (also on failure).
 	// skip releases work that never started; these callbacks are exclusive.
 	finish func(error)
 	skip   func()
+}
+
+type relationWorkGroup struct {
+	work  []relationWork
+	edges []relationEdge
+}
+
+type relationEdge struct {
+	prerequisite int
+	dependent    int
 }
 
 // relationScheduler bounds runnable phases, not entire relation lifetimes.
@@ -46,10 +56,14 @@ func (s *relationScheduler) Close() {
 }
 
 func (s *relationScheduler) Run(work []relationWork) error {
+	return s.run(relationWorkGroup{work: work})
+}
+
+func (s *relationScheduler) run(batch relationWorkGroup) error {
 	if s == nil {
 		return nil
 	}
-	if len(work) == 0 {
+	if len(batch.work) == 0 {
 		return s.Error()
 	}
 	jobs := make(chan *relationTask)
@@ -68,11 +82,10 @@ func (s *relationScheduler) Run(work []relationWork) error {
 		close(jobs)
 		workers.Wait()
 	}()
-	queue := make([]*relationTask, 0, len(work))
-	for _, item := range work {
-		queue = append(queue, &relationTask{work: item})
-	}
-	remaining := len(queue)
+	queue := make([]*relationTask, 0, len(batch.work))
+	var dependents relationDependents
+	queue = dependents.enqueue(queue, batch, nil)
+	remaining := len(batch.work)
 	for remaining > 0 {
 		var next *relationTask
 		var ready chan *relationTask
@@ -85,15 +98,22 @@ func (s *relationScheduler) Run(work []relationWork) error {
 			queue = queue[1:]
 		case result := <-results:
 			task := result.task
-			if len(result.children) > 0 {
-				task.pending = len(result.children)
+			if len(result.children.work) > 0 {
+				task.pending = len(result.children.work)
 				remaining += task.pending
-				for _, child := range result.children {
-					queue = append(queue, &relationTask{work: child, parent: task})
-				}
+				queue = dependents.enqueue(queue, result.children, task)
 				continue
 			}
 			remaining--
+			if dependents != nil {
+				for _, dependent := range dependents[task] {
+					dependent.pending--
+					if dependent.pending == 0 {
+						queue = append(queue, dependent)
+					}
+				}
+				delete(dependents, task)
+			}
 			if parent := task.parent; parent != nil {
 				parent.pending--
 				if parent.pending == 0 {
@@ -105,6 +125,38 @@ func (s *relationScheduler) Run(work []relationWork) error {
 	return s.Error()
 }
 
+// Only selected batches with active edges allocate dependency bookkeeping.
+// The coordinator releases successors after the worker has finished, including
+// the prerequisite's attachment and unlock.
+type relationDependents map[*relationTask][]*relationTask
+
+func (d *relationDependents) enqueue(queue []*relationTask, batch relationWorkGroup, parent *relationTask) []*relationTask {
+	if len(batch.edges) == 0 {
+		for _, child := range batch.work {
+			queue = append(queue, &relationTask{work: child, parent: parent})
+		}
+		return queue
+	}
+	if *d == nil {
+		*d = make(relationDependents)
+	}
+	tasks := make([]*relationTask, len(batch.work))
+	for i, child := range batch.work {
+		tasks[i] = &relationTask{work: child, parent: parent}
+	}
+	for _, edge := range batch.edges {
+		prerequisite, dependent := tasks[edge.prerequisite], tasks[edge.dependent]
+		dependent.pending++
+		(*d)[prerequisite] = append((*d)[prerequisite], dependent)
+	}
+	for _, task := range tasks {
+		if task.pending == 0 {
+			queue = append(queue, task)
+		}
+	}
+	return queue
+}
+
 type relationTask struct {
 	work     relationWork
 	parent   *relationTask
@@ -114,7 +166,7 @@ type relationTask struct {
 
 type relationResult struct {
 	task     *relationTask
-	children []relationWork
+	children relationWorkGroup
 }
 
 func (s *relationScheduler) execute(task *relationTask) relationResult {
@@ -137,7 +189,7 @@ func (s *relationScheduler) execute(task *relationTask) relationResult {
 			}
 			return nil
 		})
-		if len(result.children) > 0 {
+		if len(result.children.work) > 0 {
 			return result
 		}
 	}

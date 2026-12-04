@@ -22,17 +22,19 @@ import (
 
 // Config contains immutable dependencies for a registered reader execution.
 type Config struct {
-	emptyLookup     *emptyLookupPlan
-	metricScope     string
-	observations    map[*data.View]observability.Resolution
-	observationErr  error
-	Component       *spec.Component
-	InputType       reflect.Type
-	OutputType      reflect.Type
-	Plan            *Plan
-	SQL             *dsql.SQLComponent
-	ReadCaches      map[*data.View]cache.Cache
-	outputAccessors *outputAccessors
+	RelationDependencies []RelationDependency
+	relationDependencies *relationDependencies
+	emptyLookup          *emptyLookupPlan
+	metricScope          string
+	observations         map[*data.View]observability.Resolution
+	observationErr       error
+	Component            *spec.Component
+	InputType            reflect.Type
+	OutputType           reflect.Type
+	Plan                 *Plan
+	SQL                  *dsql.SQLComponent
+	ReadCaches           map[*data.View]cache.Cache
+	outputAccessors      *outputAccessors
 }
 
 // Execution is a concurrency-safe registered reader. Mutable output and
@@ -66,6 +68,11 @@ func NewExecution(config Config, options ...Option) (*Execution, error) {
 	if err := execution.config.Plan.Validate(execution.config.OutputType); err != nil {
 		return nil, err
 	}
+	dependencies, err := compileRelationDependencies(config.Plan.Root, config.RelationDependencies)
+	if err != nil {
+		return nil, err
+	}
+	execution.config.relationDependencies = dependencies
 	if err := validatePlanWarmups(execution.config.Plan); err != nil {
 		return nil, err
 	}
@@ -232,18 +239,19 @@ func (e *Execution) session() *Session {
 		return nil
 	}
 	return &Session{
-		emptyLookup:     e.config.emptyLookup,
-		Component:       e.config.Component,
-		metricScope:     e.config.metricScope,
-		observations:    e.config.observations,
-		observationErr:  e.config.observationErr,
-		InputType:       e.config.InputType,
-		OutputType:      e.config.OutputType,
-		Artifact:        e.config.Plan,
-		SQL:             e.config.SQL,
-		ReadCaches:      e.config.ReadCaches,
-		outputAccessors: e.config.outputAccessors,
-		Output:          Output{DataType: e.config.OutputType},
+		relationDependencies: e.config.relationDependencies,
+		emptyLookup:          e.config.emptyLookup,
+		Component:            e.config.Component,
+		metricScope:          e.config.metricScope,
+		observations:         e.config.observations,
+		observationErr:       e.config.observationErr,
+		InputType:            e.config.InputType,
+		OutputType:           e.config.OutputType,
+		Artifact:             e.config.Plan,
+		SQL:                  e.config.SQL,
+		ReadCaches:           e.config.ReadCaches,
+		outputAccessors:      e.config.outputAccessors,
+		Output:               Output{DataType: e.config.OutputType},
 	}
 }
 
