@@ -58,7 +58,7 @@ func (h *Handler) writeHTTPJSON(ctx context.Context, writer stdhttp.ResponseWrit
 	h.writeHTTPErrorJSON(ctx, writer, request, status, payload, contract, false)
 }
 
-func (h *Handler) writeHTTPErrorJSON(ctx context.Context, writer stdhttp.ResponseWriter, request *stdhttp.Request, status int, payload any, contract *output.Plan, synthesizedLegacyEnvelope bool) {
+func (h *Handler) writeHTTPErrorJSON(ctx context.Context, writer stdhttp.ResponseWriter, request *stdhttp.Request, status int, payload any, contract *output.Plan, legacyEnvelopeTextType bool) {
 	// A matching typed error payload uses its declared output contract, including
 	// casing and exclusions. Generic errors retain their existing JSON path.
 	_, rawResponse := payload.(xresponse.Response)
@@ -69,7 +69,7 @@ func (h *Handler) writeHTTPErrorJSON(ctx context.Context, writer stdhttp.Respons
 			return
 		}
 		contentType := encoded.ContentType
-		if synthesizedLegacyEnvelope {
+		if legacyEnvelopeTextType {
 			contentType = "text/plain; charset=utf-8"
 		}
 		writer.Header().Set("Content-Type", contentType)

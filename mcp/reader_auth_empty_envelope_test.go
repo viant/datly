@@ -467,9 +467,9 @@ func testReaderAuthEmptyDeclaredEnvelope(t *testing.T, outputType reflect.Type, 
 				recorder := httptest.NewRecorder()
 				gateway.NewHandler(app, nil, "").ServeHTTP(recorder, httptest.NewRequest("GET", "/envelope/"+tc.key, nil))
 				require.Equal(t, tc.status, recorder.Code)
+				require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 				if optIn && tc.name == "missing" && (disguise == "" || disguise == "pool") {
 					require.Contains(t, recorder.Body.String(), `"data":null`)
-					require.Equal(t, "text/plain; charset=utf-8", recorder.Header().Get("Content-Type"))
 				} else {
 					require.Contains(t, recorder.Body.String(), `"data":[]`)
 				}
