@@ -147,8 +147,17 @@ ${predicate.Builder().CombineAnd($predicate.FilterGroup(0,"AND"),$predicate.Filt
 		require.Equal(t, tc.want, rows[0].Spend)
 	}
 	if endpoint != "" {
+		coverage := &cache.IndexCoverage{}
+		authorized := bind(101, "LIFETIME")
+		result, err := execution.Read((dexec.ReaderOptions{CacheOnly: true, IndexCoverage: coverage}).Context(ctx), authorized.input, authorized, authorized.parameters())
+		require.NoError(t, err)
+		require.Len(t, result.([]*cacheScopeRow), 1)
+		require.Equal(t, "campaign_id", coverage.Column)
+		require.NotEmpty(t, coverage.Generation)
+		require.Len(t, coverage.Values, 1)
+		require.EqualValues(t, 101, coverage.Values[0])
 		otherWindow := bind(101, "OTHER")
-		result, err := execution.Read(ctx, otherWindow.input, otherWindow, otherWindow.parameters())
+		result, err = execution.Read(ctx, otherWindow.input, otherWindow, otherWindow.parameters())
 		require.NoError(t, err)
 		require.Empty(t, result.([]*cacheScopeRow))
 	}

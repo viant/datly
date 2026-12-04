@@ -45,6 +45,10 @@ func (h *Handler) Execute(ctx context.Context, invocation rhandler.Invocation) (
 	}
 	if h.options != nil {
 		ctx = h.options.Context(ctx)
+	} else if inherited := dexec.ReaderOptionsFromContext(ctx); inherited.IndexCoverage != nil {
+		// A nested component cannot report its own index into its parent's result.
+		inherited.IndexCoverage = nil
+		ctx = inherited.Context(ctx)
 	}
 	ctx = readerlookup.WithRoute(ctx, h.input.Route())
 	resolver := sqlx.ParameterResolver(h.input.Resolver(invocation.Input))

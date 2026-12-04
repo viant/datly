@@ -6,21 +6,25 @@ import (
 	"testing"
 
 	"github.com/viant/bindly"
+	dexec "github.com/viant/datly/exec"
 	rhandler "github.com/viant/datly/runtime/handler"
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
 	"github.com/viant/sqlx"
+	"github.com/viant/sqlx/io/read/cache"
 	xhandler "github.com/viant/xdatly/handler"
 )
 
 type trackingReader struct {
+	options  dexec.ReaderOptions
 	input    any
 	binder   xhandler.Binder
 	resolver sqlx.ParameterResolver
 	result   any
 }
 
-func (r *trackingReader) Read(_ context.Context, input any, binder xhandler.Binder, resolver sqlx.ParameterResolver) (any, error) {
+func (r *trackingReader) Read(ctx context.Context, input any, binder xhandler.Binder, resolver sqlx.ParameterResolver) (any, error) {
+	r.options = dexec.ReaderOptionsFromContext(ctx)
 	r.input = input
 	r.binder = binder
 	r.resolver = resolver
@@ -65,6 +69,17 @@ func TestHandlerDelegatesBoundInvocationToReader(t *testing.T) {
 	if err != nil || !ok || value != 7 {
 		t.Fatalf("resolver(ID) = %#v, %v, %v", value, ok, err)
 	}
+	coverage := &cache.IndexCoverage{}
+	outer := dexec.ReaderOptions{CacheOnly: true, IndexCoverage: coverage}
+	_, err = NewHandler(reader, route).Execute(outer.Context(t.Context()), rhandler.Invocation{Input: input})
+	if err != nil || reader.options.IndexCoverage != nil || !reader.options.CacheOnly {
+		t.Fatalf("nested options: %+v, %v", reader.options, err)
+	}
+	_, err = NewHandler(reader, route).WithReadOptions(outer).Execute(t.Context(), rhandler.Invocation{Input: input})
+	if err != nil || reader.options.IndexCoverage != coverage {
+		t.Fatalf("explicit options: %+v, %v", reader.options, err)
+	}
+
 }
 
 func TestHandlerRejectsMissingReader(t *testing.T) {

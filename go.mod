@@ -19,7 +19,7 @@ require (
 	github.com/viant/mcp-protocol v0.19.2-0.20261120030440-3a539e7c1818
 	github.com/viant/parsly v0.3.3
 	github.com/viant/sqlparser v0.13.2-0.20261116181906-966687e8c8a7
-	github.com/viant/sqlx v0.26.2-0.20261203202408-0fdd91cf9553
+	github.com/viant/sqlx v0.26.2-0.20261204161110-36db34edb1bd
 	github.com/viant/structology v0.10.2-0.20261116121336-d1368d5fc29c
 	github.com/viant/structql v0.5.5-0.20261012183420-6a47e96ff5b5
 	github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63

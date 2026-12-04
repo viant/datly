@@ -89,6 +89,12 @@ successful metadata roundtrip does not establish that path. No fixed row capacit
 throughput, supported production cluster configuration or current vendor-version
 qualification is claimed here. See [status](status.md) for the release boundary.
 
+## Independent keys in a cache-only batch
+
+A trusted caller serving independent scalar-key results can set `IndexCoverage` to a fresh `*cache.IndexCoverage` in `exec.ReaderOptions{CacheOnly: true}`. Datly applies the option to the unpartitioned root after the existing authorization, identity, projection and window checks. A successful Aerospike selected-population lookup returns the published generation, index column and distinct covered keys in first-requested order. Covered keys include groups published with zero rows. The caller can omit an uncovered item while retaining its published siblings. When every selected key misses, the indexed lookup remains a miss. Consume coverage only on a successful read with a populated generation. The result is invocation-local and must not be shared between concurrent requests.
+
+Ordinary reads retain whole-query SQL fallback on incomplete coverage. A caller requesting partial publication status must treat an exact lazy hit separately from a published snapshot.
+
 ## Warmup query cases
 
 The DQL parser supports a dedicated connector, an index column/parameter and case
