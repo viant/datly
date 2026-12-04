@@ -28,6 +28,9 @@ type rowQuery struct {
 	read       *viewRead
 	id, parent string
 	dialect    *info.Dialect
+	// An owned read-only root snapshot with delivered rows no longer needs
+	// identity proof. Release it before visiting rows can invoke child reads.
+	releaseAfterRootRows func()
 }
 
 func (r rowRead) query(ctx context.Context, q rowQuery) (err error) {
@@ -193,6 +196,9 @@ func (r rowRead) query(ctx context.Context, q rowQuery) (err error) {
 		return err
 	}()
 	if err == nil && q.tx != nil {
+		if delivered > 0 && q.releaseAfterRootRows != nil {
+			q.releaseAfterRootRows()
+		}
 		for i := 0; i < delivered; i++ {
 			var value any
 			if collectorRows {

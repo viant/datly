@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/viant/datly/internal/predicatereplay"
+	"github.com/viant/datly/internal/readfailure"
 	"github.com/viant/xdatly/handler/runtimecache"
 	xreader "github.com/viant/xdatly/reader"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 	rsql "github.com/viant/datly/sql/builder"
 	rcollector "github.com/viant/datly/sql/reader/collector"
 	sqlxio "github.com/viant/sqlx/io"
+	sqlxread "github.com/viant/sqlx/io/read"
 	"github.com/viant/sqlx/io/read/cache"
 	xhandler "github.com/viant/xdatly/handler"
 	xstate "github.com/viant/xdatly/state"
@@ -188,6 +190,16 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 		}
 		return &xreader.ParameterizedQuery{Query: query.SQL, Args: append([]any(nil), query.Args...)}, nil
 	}
+	// Establish one database session before the primary query. Cached and
+	// streaming roots keep their existing execution path.
+	var releaseRoot func()
+	if !cacheEnabled && !lockRows && session.consumer == nil && !session.CacheOnly &&
+		emptyReplay.HasAuthorization() && session.emptyLookup.usedIdentity(ctx, emptyReplay) {
+		releaseRoot = pinPhysicalMissRoot(ctx, session, &rootConnection, input)
+		if releaseRoot != nil {
+			defer releaseRoot()
+		}
+	}
 	var snapshot *runtimecache.Snapshot
 	if cacheEnabled && rootConnection.Tx == nil {
 		snapshot, err = runtimecache.Seal(ctx, owner, cacheIdentity)
@@ -211,12 +223,21 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 			return nil, err
 		}
 		if rows == 0 && emptyReplay.HasAuthorization() && session.emptyLookup.usedIdentity(ctx, emptyReplay) {
-			return nil, s.classifyEmpty(ctx, session, rootConnection, rootBuilderOptions, rootSelector, emptyReplay)
+			return nil, s.classifyEmpty(ctx, session, rootConnection, rootBuilderOptions, rootSelector, emptyReplay, input)
 		}
 		read.done(rows, nil)
 		return actual, nil
 	}
-	actual, rootCollector, rootField, rootDest, err := s.readRoot(ctx, session, rootConnection, query, rootBuilderOptions, session.Artifact.OutputViewField, outputType, session.Artifact.DirectOutput)
+	actual, rootCollector, rootField, rootDest, err := s.readRoot(ctx, session, rootConnection, query, rootBuilderOptions, session.Artifact.OutputViewField, outputType, session.Artifact.DirectOutput, releaseRoot)
+	if err != nil && releaseRoot != nil && rootConnection.Tx != nil && ctx.Err() == nil {
+		// SQLX does not reconnect active transactions. Release our optional
+		// snapshot before giving a native connection failure its pool retry.
+		policy := (readRetry{source: session.SQL, connector: root.Connector}).policy()
+		if readfailure.IsDirectRecoverable(err, viewName(root.View), policy.Recoverable) {
+			releaseRoot()
+			actual, rootCollector, rootField, rootDest, err = s.readRoot(ctx, session, rootConnection, query, rootBuilderOptions, session.Artifact.OutputViewField, outputType, session.Artifact.DirectOutput, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +246,10 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 		rows = rootCollector.Len()
 	}
 	if rows == 0 && rootCollector != nil && emptyReplay.HasAuthorization() && session.emptyLookup.usedIdentity(ctx, emptyReplay) {
-		return nil, s.classifyEmpty(ctx, session, rootConnection, rootBuilderOptions, rootSelector, emptyReplay)
+		return nil, s.classifyEmpty(ctx, session, rootConnection, rootBuilderOptions, rootSelector, emptyReplay, input)
+	}
+	if releaseRoot != nil {
+		releaseRoot()
 	}
 	read.done(rows, nil)
 	relationScheduler := newRelationScheduler(ctx, s.relationConcurrency())
@@ -269,7 +293,7 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 	return actual, nil
 }
 
-func (s *Service) readRoot(ctx context.Context, session *Session, connection dsql.Connection, query *cache.ParmetrizedQuery, builderOptions []rsql.BuilderOption, viewField string, outputType reflect.Type, direct bool) (any, *rcollector.Collector, reflect.Value, reflect.Value, error) {
+func (s *Service) readRoot(ctx context.Context, session *Session, connection dsql.Connection, query *cache.ParmetrizedQuery, builderOptions []rsql.BuilderOption, viewField string, outputType reflect.Type, direct bool, releaseRoot func()) (any, *rcollector.Collector, reflect.Value, reflect.Value, error) {
 	var output reflect.Value
 	if !direct {
 		output = reflect.New(outputType)
@@ -306,11 +330,17 @@ func (s *Service) readRoot(ctx context.Context, session *Session, connection dsq
 		rootCollector.Fetched()
 		return reflectOutput(output), rootCollector, rootField, rootDest, nil
 	}
-	scan := newReaderOptions(session, view, connection.Tx).rows(rootCollector.NewItem(), unmappedResolver(rootCollector), query)
+	options := newReaderOptions(session, view, connection.Tx)
+	if releaseRoot != nil {
+		// A reconnect cannot move an owned snapshot to another connection.
+		// Preserve the source marker for the outer ordinary pool fallback.
+		options.retry = sqlxread.RetryPolicy{}
+	}
+	scan := options.rows(rootCollector.NewItem(), unmappedResolver(rootCollector), query)
 	visitor := newRowHookVisitor(ctx, view, rootCollector, rootCollector.Visitor(ctx))
 	visitor.decoder = scan.decoder
 	visitor.evidence = scan.evidence
-	if err := scan.query(ctx, rowQuery{collector: rootCollector, db: connection.DB, tx: connection.Tx, query: query, visit: visitor.Visit, read: session.rootRead, id: rootCollector.Id}); err != nil {
+	if err := scan.query(ctx, rowQuery{collector: rootCollector, db: connection.DB, tx: connection.Tx, query: query, visit: visitor.Visit, read: session.rootRead, id: rootCollector.Id, dialect: connection.Dialect, releaseAfterRootRows: releaseRoot}); err != nil {
 		return nil, nil, reflect.Value{}, reflect.Value{}, err
 	}
 	rootCollector.Fetched()

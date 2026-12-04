@@ -31,6 +31,12 @@ func Capture(err error, view string) error {
 	return &failure{cause: err, view: view, stage: stage}
 }
 
+// IsDirectRecoverable matches only a native prepare/query failure before hooks.
+func IsDirectRecoverable(err error, view string, recoverable func(error) bool) bool {
+	source, ok := err.(*failure)
+	return ok && source != nil && source.view == view && recoverable != nil && recoverable(source.cause)
+}
+
 // Message admits the complete bounded graph. Additional causes or binding/public
 // response ownership cannot be silently discarded in favor of a SQL diagnostic.
 func Message(err error, status int, view string) (message string, matched bool) {

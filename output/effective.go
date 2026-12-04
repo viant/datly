@@ -123,6 +123,9 @@ func (p *Plan) WithRepresentation(metadata *xshape.Representation) (*Plan, error
 	if err := result.prepareSelectorOutputRoot(); err != nil {
 		return nil, err
 	}
+	if result.physicalIdentityMissNullDataVisible {
+		result.physicalIdentityMissNullDataVisible = result.emitsPhysicalMissNullData()
+	}
 	return result, nil
 }
 

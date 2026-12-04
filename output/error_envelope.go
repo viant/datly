@@ -1,6 +1,8 @@
 package output
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -248,12 +250,16 @@ func compileErrorData(input CompileInput, root reflect.Type, owner *shape.Type, 
 }
 
 func (e *errorEnvelope) fresh(message string, details any, violations []*validator.Violation) (any, error) {
+	return e.freshWithData(message, details, violations, true)
+}
+
+func (e *errorEnvelope) freshWithData(message string, details any, violations []*validator.Violation, allocateData bool) (any, error) {
 	root := e.root
 	if root.Kind() == reflect.Pointer {
 		root = root.Elem()
 	}
 	value := reflect.New(root)
-	if e.data != nil {
+	if allocateData && e.data != nil {
 		if err := e.data.Set(value.Interface(), reflect.MakeSlice(e.dataType, 0, 0).Interface()); err != nil {
 			return nil, err
 		}
@@ -294,16 +300,80 @@ func (p *Plan) ErrorEnvelope(message string) (any, bool, error) {
 // declared legacy output. message and statusCode are already selected public
 // values; unsupported cause graphs retain the plain ErrorEnvelope behavior.
 func (p *Plan) ErrorEnvelopeWithCause(message string, statusCode int, cause error) (any, bool, error) {
-	return p.errorEnvelopeWithCause(message, statusCode, cause, false)
+	return p.errorEnvelopeWithCause(message, statusCode, cause, false, false)
 }
 
 // HTTPErrorEnvelopeWithCause uses the route's declared violation output for
 // an explicitly open body wrapper's missing member.
 func (p *Plan) HTTPErrorEnvelopeWithCause(message string, statusCode int, cause error) (any, bool, error) {
-	return p.errorEnvelopeWithCause(message, statusCode, cause, true)
+	return p.errorEnvelopeWithCause(message, statusCode, cause, true, false)
 }
 
-func (p *Plan) errorEnvelopeWithCause(message string, statusCode int, cause error, httpBindingViolations bool) (any, bool, error) {
+// NativePhysicalMissNullData reports whether the effective JSON plan opts in
+// for this exact public GET route.
+func (p *Plan) NativePhysicalMissNullData(route spec.RouteRef) bool {
+	return p != nil && p.physicalIdentityMissNullDataPath != "" && route.Method == "GET" &&
+		p.physicalIdentityMissNullDataPath == route.Path && p.physicalIdentityMissNullDataVisible
+}
+
+func (p *Plan) validatePhysicalIdentityMissNullData(component *spec.Component) error {
+	for _, route := range component.Routes {
+		if route != nil && route.Method == "GET" && !route.Internal && route.Path == p.physicalIdentityMissNullDataPath {
+			if !p.emitsPhysicalMissNullData() {
+				return fmt.Errorf("physical identity miss requires a declared JSON data member that encodes as null")
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("physical identity miss null data path %q is not a declared public GET route", p.physicalIdentityMissNullDataPath)
+}
+
+func (p *Plan) emitsPhysicalMissNullData() bool {
+	envelope := p.errorEnvelope
+	if envelope == nil {
+		envelope = p.lookupErrorEnvelope
+	}
+	if envelope == nil || envelope.data == nil || p.custom != nil {
+		return false
+	}
+	index, err := envelope.data.FieldIndex()
+	if err != nil || len(index) != 1 {
+		return false
+	}
+	root := envelope.root
+	if root.Kind() == reflect.Pointer {
+		root = root.Elem()
+	}
+	field := root.Field(index[0])
+	if p.representation != nil {
+		if index[0] >= p.representation.NumField() {
+			return false
+		}
+		field = p.representation.Field(index[0])
+	}
+	if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "data" {
+		return false
+	}
+	value, err := envelope.freshWithData("Not Found", nil, nil, false)
+	if err != nil {
+		return false
+	}
+	wire, err := p.Encode(context.Background(), "json", value)
+	if err != nil {
+		return false
+	}
+	var body map[string]json.RawMessage
+	return json.Unmarshal(wire.Data, &body) == nil && string(body["data"]) == "null"
+}
+
+// HTTPErrorEnvelopeForRoute applies the opted-in null member only to an
+// authoritative, physically absent identity from this request's root reader.
+func (p *Plan) HTTPErrorEnvelopeForRoute(ctx context.Context, route spec.RouteRef, message string, statusCode int, cause error) (any, bool, error) {
+	nilData := readerlookup.IsHTTPPhysicalMiss(ctx, cause, statusCode) && p.NativePhysicalMissNullData(route)
+	return p.errorEnvelopeWithCause(message, statusCode, cause, true, nilData)
+}
+
+func (p *Plan) errorEnvelopeWithCause(message string, statusCode int, cause error, httpBindingViolations, nilData bool) (any, bool, error) {
 	if p != nil {
 		if classified, ok := readerlookup.Fallback(cause, statusCode); ok {
 			plan := p.errorEnvelope
@@ -311,7 +381,7 @@ func (p *Plan) errorEnvelopeWithCause(message string, statusCode int, cause erro
 				plan = p.lookupErrorEnvelope
 			}
 			if plan != nil {
-				value, err := plan.fresh(classified.Message, nil, nil)
+				value, err := plan.freshWithData(classified.Message, nil, nil, !nilData)
 				return value, true, err
 			}
 		}

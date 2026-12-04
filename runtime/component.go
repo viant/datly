@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/viant/datly/constant"
 	"github.com/viant/datly/internal/drainowner"
+	"github.com/viant/datly/internal/readerlookup"
 	"github.com/viant/datly/internal/responsebinding"
 	"github.com/viant/datly/internal/selectorcompanion"
 	"github.com/viant/datly/observability/otel"
@@ -746,6 +747,7 @@ func enterComponent(ctx context.Context, target dexec.ComponentTarget) (context.
 			ctx = context.WithValue(ctx, xhandler.AssociationDeltaLookupKey, struct{}{})
 		}
 	}
+	ctx = readerlookup.EnterComponent(ctx, target.Component, target.Route, len(stack) == 0)
 	path := append(append([]dexec.ComponentTarget(nil), stack...), target)
 	return context.WithValue(ctx, componentStackKey{}, path), nil
 }

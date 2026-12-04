@@ -261,6 +261,9 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 			return
 		}
 	}
+	if asyncRoute == nil && contract.NativePhysicalMissNullData(target.Route) {
+		ctx = readerlookup.WithHTTPRoot(ctx, target.Component, target.Route)
+	}
 	var actual any
 	var execErr error
 	if asyncRoute != nil {
@@ -304,7 +307,7 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 	}
 	if execErr != nil && !hasPublicBody {
 		message := dexec.ErrorMessage(execErr, statusCode)
-		legacy, applicable, err := contract.HTTPErrorEnvelopeWithCause(message, statusCode, execErr)
+		legacy, applicable, err := contract.HTTPErrorEnvelopeForRoute(ctx, target.Route, message, statusCode, execErr)
 		if err != nil {
 			h.writeOutputError(ctx, writer, err)
 			return

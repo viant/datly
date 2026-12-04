@@ -76,6 +76,12 @@ func (l *settingsLoader) Load() *spec.Settings {
 		}
 		result.Output.NilSlicePolicy = l.authored.Output.NilSlicePolicy
 	}
+	if l.authored.Output != nil && l.authored.Output.PhysicalIdentityMissNullDataPath != "" {
+		if result.Output == nil {
+			result.Output = &spec.OutputSettings{}
+		}
+		result.Output.PhysicalIdentityMissNullDataPath = l.authored.Output.PhysicalIdentityMissNullDataPath
+	}
 	result.Report = l.mergeReport(result.Report, l.authored.Report)
 	result.Cache = l.mergeCache(result.Cache, l.authored.Cache)
 	if len(l.authored.Const) > 0 {

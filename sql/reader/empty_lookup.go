@@ -28,6 +28,7 @@ import (
 
 type lookupIdentity struct {
 	index      []int
+	origin     sqlparser.ColumnOrigin
 	predicates []*spec.Predicate
 }
 
@@ -245,8 +246,8 @@ routes:
 			}
 			// Each distinct path input bound to a key needs evidence from the
 			// primary query. Its repeated predicates can occur in separate groups.
-			for _, definitions := range byOrigin {
-				lookup.identities = append(lookup.identities, lookupIdentity{index: slices.Clone(field.Index), predicates: definitions})
+			for origin, definitions := range byOrigin {
+				lookup.identities = append(lookup.identities, lookupIdentity{index: slices.Clone(field.Index), origin: origin, predicates: definitions})
 			}
 		}
 		if len(matched) != len(keys) {
@@ -339,7 +340,7 @@ func (p *emptyLookupPlan) eligible(ctx context.Context, input reflect.Value, sel
 	return true
 }
 
-func (s *Service) classifyEmpty(ctx context.Context, session *Session, connection dsql.Connection, options []rsql.BuilderOption, selector *xstate.Selector, replay *predicatereplay.State) error {
+func (s *Service) classifyEmpty(ctx context.Context, session *Session, connection dsql.Connection, options []rsql.BuilderOption, selector *xstate.Selector, replay *predicatereplay.State, input reflect.Value) error {
 	lookup := session.emptyLookup.routes[readerlookup.Route(ctx)]
 	hasCriteria := selector != nil && strings.TrimSpace(selector.Criteria) != ""
 	if hasCriteria {
@@ -363,7 +364,49 @@ func (s *Service) classifyEmpty(ctx context.Context, session *Session, connectio
 	if err != nil {
 		return err
 	}
+	if !exists && readerlookup.CanProveHTTPPhysicalMiss(ctx, session.Component.Key) &&
+		s.physicallyAbsent(ctx, session, connection, lookup, input) {
+		return readerlookup.PhysicalMiss(ctx, session.Component.Key)
+	}
 	return readerlookup.EmptyResult(exists)
+}
+
+// physicallyAbsent verifies one bound primary key independently of source
+// joins or static filters. Ambiguous keys and unavailable proof preserve the
+// ordinary native 404 envelope.
+func (s *Service) physicallyAbsent(ctx context.Context, session *Session, connection dsql.Connection, lookup emptyLookupRoute, input reflect.Value) bool {
+	// A source guard can acquire the same pool for metadata admission.
+	// Keep its native queries unchanged and never add a proof under its guard.
+	if connection.Tx == nil || connection.Dialect == nil || session.CacheOnly ||
+		queryGuardFor(ctx, session.Component) != nil {
+		return false
+	}
+	origin, key, ok := lookup.physicalKey(input)
+	return ok && s.provePhysicalIdentityAbsent(ctx, session, connection, origin, key)
+}
+
+func (lookup emptyLookupRoute) physicalKey(input reflect.Value) (sqlparser.ColumnOrigin, int64, bool) {
+	if len(lookup.identities) != 1 {
+		return sqlparser.ColumnOrigin{}, 0, false
+	}
+	identity := lookup.identities[0]
+	value, err := input.Elem().FieldByIndexErr(identity.index)
+	if err != nil {
+		return sqlparser.ColumnOrigin{}, 0, false
+	}
+	value = reflect.Indirect(value)
+	if value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
+		if value.Len() != 1 {
+			return sqlparser.ColumnOrigin{}, 0, false
+		}
+		value = reflect.Indirect(value.Index(0))
+	}
+	switch value.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+	default:
+		return sqlparser.ColumnOrigin{}, 0, false
+	}
+	return identity.origin, value.Int(), true
 }
 
 func (s *Service) probeIdentity(ctx context.Context, session *Session, connection dsql.Connection, options []rsql.BuilderOption, buildContext context.Context) (bool, error) {
@@ -373,6 +416,10 @@ func (s *Service) probeIdentity(ctx context.Context, session *Session, connectio
 	}
 	limit := 1
 	query = &cache.ParmetrizedQuery{SQL: dsql.PrepareExecutableSQL(session.emptyLookup.projection.Render(query.SQL), &spec.ViewControls{Limit: &limit}), Args: query.Args}
+	return s.readIdentityExistence(ctx, session, connection, query)
+}
+
+func (s *Service) readIdentityExistence(ctx context.Context, session *Session, connection dsql.Connection, query *cache.ParmetrizedQuery) (bool, error) {
 	exists := false
 	type existence struct {
 		Exists int `sqlx:"datly_exists"`

@@ -72,6 +72,9 @@ type Plan struct {
 	errorOutputs        map[reflect.Type]errorOutput
 	errorEnvelope       *errorEnvelope
 	lookupErrorEnvelope *errorEnvelope
+
+	physicalIdentityMissNullDataPath    string
+	physicalIdentityMissNullDataVisible bool
 }
 
 type Result struct {
@@ -145,6 +148,12 @@ func (c Compiler) compile(input CompileInput, prepareFormats bool) (*Plan, error
 			p.omitEmpty = settings.Output.OmitEmpty
 			p.title = settings.Output.Title
 			p.nilSlicePolicy = settings.Output.NilSlicePolicy
+			if path := settings.Output.PhysicalIdentityMissNullDataPath; path != "" {
+				if !strings.HasPrefix(path, "/") || p.nilSlicePolicy != "null" || settings.Output.OmitEmpty {
+					return nil, fmt.Errorf("physical identity miss null data requires a GET path and explicit null slices")
+				}
+				p.physicalIdentityMissNullDataPath = path
+			}
 			switch p.nilSlicePolicy {
 			case "", "null", "empty_array":
 			default:
@@ -237,6 +246,12 @@ func (c Compiler) compile(input CompileInput, prepareFormats bool) (*Plan, error
 			return nil, err
 		}
 		p.lookupErrorEnvelope, _ = compileErrorEnvelopeKind(input, true)
+	}
+	if p.physicalIdentityMissNullDataPath != "" {
+		if err := p.validatePhysicalIdentityMissNullData(input.Component); err != nil {
+			return nil, err
+		}
+		p.physicalIdentityMissNullDataVisible = true
 	}
 	if prepareFormats {
 		p.prepareFormats()
