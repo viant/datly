@@ -301,6 +301,10 @@ func (a *packageAuthority) compile(ctx context.Context) (*Result, error) {
 	}
 	compiledViews := newPackageViewResolver(result.Component, nil)
 	for _, linked := range a.inputViews {
+		// Reuse the ownership proof from DQL compilation when overlaying the prior Go package.
+		if result.Source.selfGeneratedInputViews[linked.identity] {
+			continue
+		}
 		compiledView := compiledViews.byIdentity(linked.identity)
 		if compiledView == nil || !compiledViews.equal(linked.view, compiledView) {
 			continue
