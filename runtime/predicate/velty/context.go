@@ -3,6 +3,7 @@ package velty
 import (
 	"context"
 	"fmt"
+	dexec "github.com/viant/datly/exec"
 	"github.com/viant/datly/internal/predicatereplay"
 	xhandler "github.com/viant/xdatly/handler"
 	xpredicate "github.com/viant/xdatly/predicate"
@@ -70,26 +71,34 @@ func (c *Context) expandGroup(group int, operator string) (string, error) {
 		var fragment string
 		var args []any
 		if predicate.handlerType != nil {
-			handler := c.handlers[index]
-			if handler == nil {
-				handler = reflect.New(predicate.handlerType).Interface()
-				if c.binder == nil {
-					return "", fmt.Errorf("custom predicate requires an invocation binder")
-				}
-				if err := c.binder.Bind(c.ctx, handler); err != nil {
-					return "", fmt.Errorf("bind predicate %v: %w", predicate.handlerType, err)
-				}
-				if c.handlers == nil {
-					c.handlers = map[int]any{}
-				}
-				c.handlers[index] = handler
-			}
 			var criteria *xpredicate.Criteria
 			var err error
-			if variadic, ok := handler.(xpredicate.VariadicHandler); ok {
-				criteria, err = variadic.Compute(c.ctx, value, append([]any(nil), predicate.handlerArgs...)...)
+			if predicate.definition != nil && predicate.definition.Boundary {
+				boundary, err := predicatereplay.ResolveBoundary(c.ctx, occurrence, func() (*dexec.WarmupBoundary, error) {
+					handler, err := c.handler(index, predicate.handlerType)
+					if err != nil {
+						return nil, err
+					}
+					return handler.(dexec.WarmupBoundaryPredicate).ComputeBoundary(c.ctx, value, predicate.handlerArgs...)
+				})
+				if err != nil {
+					return "", fmt.Errorf("compute warmup boundary: %w", err)
+				}
+				if err = predicatereplay.RecordBoundary(c.ctx, boundary); err != nil {
+					return "", err
+				}
+				criteria = &boundary.Criteria
 			} else {
-				criteria, err = handler.(xpredicate.Handler).Compute(c.ctx, value)
+				handler, bindErr := c.handler(index, predicate.handlerType)
+				if bindErr != nil {
+					return "", bindErr
+				}
+				if variadic, ok := handler.(xpredicate.VariadicHandler); ok {
+					criteria, err = variadic.Compute(c.ctx, value, append([]any(nil), predicate.handlerArgs...)...)
+				} else {
+					criteria, err = handler.(xpredicate.Handler).Compute(c.ctx, value)
+				}
+
 			}
 			if err != nil {
 				return "", err
@@ -182,4 +191,22 @@ func joinFragments(fragments []string, operator string) string {
 		return parts[0]
 	}
 	return "( " + strings.Join(parts, " "+operator+" ") + " )"
+}
+
+func (c *Context) handler(index int, typ reflect.Type) (any, error) {
+	if handler := c.handlers[index]; handler != nil {
+		return handler, nil
+	}
+	if c.binder == nil {
+		return nil, fmt.Errorf("custom predicate requires an invocation binder")
+	}
+	handler := reflect.New(typ).Interface()
+	if err := c.binder.Bind(c.ctx, handler); err != nil {
+		return nil, fmt.Errorf("bind predicate %v: %w", typ, err)
+	}
+	if c.handlers == nil {
+		c.handlers = map[int]any{}
+	}
+	c.handlers[index] = handler
+	return handler, nil
 }

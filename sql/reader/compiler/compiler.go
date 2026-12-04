@@ -187,6 +187,7 @@ func (b *planCompiler) Compile() (*sqlreader.Plan, error) {
 		}
 	}
 	return sqlreader.NewPlan(sqlreader.PlanConfig{
+		Parameters:         b.input.Component.Parameters,
 		SelectorBindings:   selectorBindings,
 		SelectorCompanion:  b.input.SelectorCompanion,
 		ViewIndex:          viewIndex,

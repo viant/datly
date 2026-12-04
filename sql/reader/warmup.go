@@ -3,6 +3,7 @@ package reader
 import (
 	"context"
 	"fmt"
+	"github.com/viant/datly/internal/predicatereplay"
 	"reflect"
 
 	dexec "github.com/viant/datly/exec"
@@ -209,27 +210,58 @@ func (w *warmupExecution) run(ctx context.Context, plan *ViewPlan, derived *Rela
 		selectors[view] = selector
 		output = &outputRelationExecution{service: w.owner.service, session: w.session, input: w.input, binder: w.binder, selectors: selectors, planned: derived, root: root, db: connection.DB}
 	}
+	var fill *predicatereplay.Fill
+	if w.session.Artifact.hasWarmupBoundary {
+		fill = predicatereplay.NewFill(settings.IndexColumn)
+	}
 	warm := func(ctx context.Context, partition *xreader.Partition) (_ int, err error) {
 		observation := w.session.beginView(ctx, view)
 		w.session.recorder.Pending(w.session.pendingScope, 1)
 		defer w.session.recorder.Pending(w.session.pendingScope, -1)
 		observation.metric.Type = "WARMUP"
 		defer observation.finish(&err)
-		var query *cache.ParmetrizedQuery
-		if output != nil {
-			query, err = output.query(ctx, partition)
-		} else {
-			query, err = builder.NewBuilder().CacheSQL(ctx,
-				builder.WithBuilderComponent(w.session.Component), builder.WithBuilderView(view), builder.WithBuilderSelectorPresentation(w.session.selectorPresentation[view]), builder.WithBuilderCriteriaCompiler(plan.Criteria),
-				builder.WithBuilderSelector(selector), builder.WithBuilderProjection(viewProjection(view, selector)),
-				builder.WithBuilderInput(w.input.Elem()), builder.WithBuilderParameterResolver(w.session.Parameters),
-				builder.WithBuilderTemplate(plan.Template), builder.WithBuilderBinder(w.binder), builder.WithBuilderDialect(connection.Dialect))
-			if err == nil && partition != nil {
-				query, err = builder.NewBuilder().ShapeBound(query, builder.WithBuilderView(view), builder.WithBuilderSelectorPresentation(w.session.selectorPresentation[view]), builder.WithBuilderExcludePagination(true), builder.WithBuilderPartition(&builder.PartitionInput{Table: partition.Table, Expression: partition.Expression, Args: partition.Args}))
+		build := func(ctx context.Context) (*cache.ParmetrizedQuery, error) {
+			var query *cache.ParmetrizedQuery
+			var err error
+			if output != nil {
+				query, err = output.query(ctx, partition)
+			} else {
+				query, err = builder.NewBuilder().CacheSQL(ctx,
+					builder.WithBuilderComponent(w.session.Component), builder.WithBuilderView(view), builder.WithBuilderSelectorPresentation(w.session.selectorPresentation[view]), builder.WithBuilderCriteriaCompiler(plan.Criteria),
+					builder.WithBuilderSelector(selector), builder.WithBuilderProjection(viewProjection(view, selector)),
+					builder.WithBuilderInput(w.input.Elem()), builder.WithBuilderParameterResolver(w.session.Parameters),
+					builder.WithBuilderTemplate(plan.Template), builder.WithBuilderBinder(w.binder), builder.WithBuilderDialect(connection.Dialect))
+				if err == nil && partition != nil {
+					query, err = builder.NewBuilder().ShapeBound(query, builder.WithBuilderView(view), builder.WithBuilderSelectorPresentation(w.session.selectorPresentation[view]), builder.WithBuilderExcludePagination(true), builder.WithBuilderPartition(&builder.PartitionInput{Table: partition.Table, Expression: partition.Expression, Args: partition.Args}))
+				}
 			}
+			return query, err
 		}
+		renderCtx := ctx
+		var captured *predicatereplay.State
+		if fill != nil {
+			renderCtx, captured = fill.Capture(ctx)
+		}
+		query, err := build(renderCtx)
 		if err != nil {
 			return 0, err
+		}
+		var population *dexec.WarmupBoundary
+		var indexer dexec.PopulationIndexer
+		if captured != nil && captured.Coverage() != nil {
+			population = captured.Coverage()
+			if settings.IndexColumn == "" || (settings.Limit != nil && *settings.Limit > 0) {
+				return 0, fmt.Errorf("boundary warmup requires complete groups on a scalar index")
+			}
+			var ok bool
+			if indexer, ok = w.session.ReadCaches[view].(dexec.PopulationIndexer); !ok {
+				return 0, fmt.Errorf("boundary warmup: %w", cache.ErrLookupUnsupported)
+			}
+			identity, err := build(captured.Identity(ctx))
+			if err != nil {
+				return 0, err
+			}
+			query.IdentitySQL, query.IdentityArgs = identity.SQL, identity.Args
 		}
 		if settings.Limit != nil && *settings.Limit > 0 {
 			limited, err := builder.NewBuilder().ShapeBound(query, builder.WithBuilderControls(&spec.ViewControls{Limit: settings.Limit}), builder.WithBuilderDialect(connection.Dialect))
@@ -250,6 +282,9 @@ func (w *warmupExecution) run(ctx context.Context, plan *ViewPlan, derived *Rela
 		execution := observation.execution(query, "", "")
 		defer func() { observation.completeSQL(execution, nil, -1, err); observation.emitSQL(execution, nil) }()
 		ctx = cache.WithCreationObserver(ctx, func(kind string, entries int) { w.session.recorder.Created(observation.scope, kind, entries) })
+		if population != nil {
+			return indexer.IndexByPopulation(ctx, connection.DB, settings.IndexColumn, query.SQL, query.Args, population.Keys, query)
+		}
 		return w.session.ReadCaches[view].IndexBy(ctx, connection.DB, settings.IndexColumn, query.SQL, query.Args, query)
 	}
 	if plan.Partitioner == nil {

@@ -86,7 +86,7 @@ func DeclarationOccurrences(source string) ([]DeclarationOccurrence, error) {
 			key := strings.ToLower(strings.TrimSpace(name))
 			optionSpan := SourceSpan{Start: block.bodyStart + tailOffset + cursor.start, End: block.bodyStart + tailOffset + cursor.cursor}
 			occurrence.Options = append(occurrence.Options, DeclarationOptionOccurrence{Name: name, Args: append([]string(nil), args...), Span: optionSpan})
-			if key != "withpredicate" && key != "predicate" && key != "applywhenabsentpredicate" && key != "withauthpredicate" && key != "applywhenabsentauthpredicate" {
+			if key != "withpredicate" && key != "predicate" && key != "applywhenabsentpredicate" && key != "withauthpredicate" && key != "withboundarypredicate" && key != "applywhenabsentauthpredicate" {
 				continue
 			}
 			predicate, err := (&declarationOptionParser{}).predicate(args, key == "applywhenabsentpredicate" || key == "applywhenabsentauthpredicate")
@@ -96,6 +96,7 @@ func DeclarationOccurrences(source string) ([]DeclarationOccurrence, error) {
 			if predicate == nil || strings.TrimSpace(predicate.Name) == "" {
 				return nil, fmt.Errorf("invalid predicate option for %s", holder)
 			}
+			predicate.Boundary = key == "withboundarypredicate"
 			predicate.Auth = predicate.Auth || key == "withauthpredicate" || key == "applywhenabsentauthpredicate"
 			occurrence.Predicates = append(occurrence.Predicates, PredicateOptionOccurrence{
 				Ordinal:   ordinal,
@@ -155,6 +156,9 @@ func RenderPredicateOption(predicate *spec.Predicate) (string, error) {
 		if predicate.ApplyWhenAbsent {
 			name = "ApplyWhenAbsentAuthPredicate"
 		}
+	}
+	if predicate.Boundary {
+		name = "WithBoundaryPredicate"
 	}
 	args := []string{strconv.Itoa(predicate.Group), strconv.Quote(strings.TrimSpace(predicate.Name))}
 	for _, arg := range predicate.Args {

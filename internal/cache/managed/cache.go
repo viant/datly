@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	dexec "github.com/viant/datly/exec"
 	"sync"
 
 	"github.com/viant/sqlx/io/read/cache"
@@ -287,4 +288,17 @@ func (c *Cache) UpdateType(ctx context.Context, entry *cache.Entry, values []int
 // InvalidateCache is the string-based capability exposed to host applications.
 func (c *Cache) InvalidateCache(ctx context.Context, scope string) (string, error) {
 	return c.Invalidate(ctx, Scope(scope))
+}
+
+// IndexByPopulation adds the same owner/generation identity as an ordinary indexed fill.
+func (c *Cache) IndexByPopulation(ctx context.Context, db *sql.DB, column, query string, args, keys []any, options ...any) (int, error) {
+	indexer, ok := c.Cache.(dexec.PopulationIndexer)
+	if !ok {
+		return 0, fmt.Errorf("indexed warmup population coverage: %w", cache.ErrLookupUnsupported)
+	}
+	execution, scoped, err := c.prepareWarmup(ctx, query, args, options)
+	if err != nil {
+		return 0, err
+	}
+	return indexer.IndexByPopulation(ctx, db, column, execution, args, keys, scoped...)
 }

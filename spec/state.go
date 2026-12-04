@@ -37,6 +37,8 @@ func (a *RouteActivation) Matches(path string) bool {
 }
 
 type Predicate struct {
+	// Boundary marks a physical fill-only predicate excluded from normal reads and cache identity.
+	Boundary bool `json:"boundary,omitempty"`
 	// Auth marks this occurrence as an authorization restriction.
 	Auth            bool     `json:"auth,omitempty"`
 	Group           int      `json:"group,omitempty"`

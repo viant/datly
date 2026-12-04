@@ -105,7 +105,7 @@ func TestCustomPredicateScopedSQLite(t *testing.T) {
 }
 
 func TestCustomPredicateRejectsIgnoredArguments(t *testing.T) {
-	_, err := resolveHandlerType(func(string) (reflect.Type, error) { return reflect.TypeOf(tenantPredicate{}), nil }, []string{"example.Predicate", "ignored"})
+	_, err := resolveHandlerType(func(string) (reflect.Type, error) { return reflect.TypeOf(tenantPredicate{}), nil }, []string{"example.Predicate", "ignored"}, false)
 	if err == nil {
 		t.Fatal("ignored handler configuration accepted")
 	}

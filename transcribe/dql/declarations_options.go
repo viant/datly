@@ -255,7 +255,7 @@ func (p *declarationOptionParser) parse() (declarationOptions, error) {
 				cacheable := false
 				p.result.cacheable = &cacheable
 			}
-		case "withpredicate", "predicate", "applywhenabsentpredicate", "withauthpredicate", "applywhenabsentauthpredicate":
+		case "withpredicate", "predicate", "applywhenabsentpredicate", "withauthpredicate", "withboundarypredicate", "applywhenabsentauthpredicate":
 			if err := p.expect(cursor, args, 1, -1); err != nil {
 				return declarationOptions{}, err
 			}
@@ -266,6 +266,7 @@ func (p *declarationOptionParser) parse() (declarationOptions, error) {
 			if predicate == nil || strings.TrimSpace(predicate.Name) == "" {
 				return declarationOptions{}, p.fail(cursor, "%s requires a predicate name", name)
 			}
+			predicate.Boundary = key == "withboundarypredicate"
 			predicate.Auth = predicate.Auth || key == "withauthpredicate" || key == "applywhenabsentauthpredicate"
 			p.result.predicates = append(p.result.predicates, predicate)
 		case "withquerylistcsv":
