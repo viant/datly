@@ -10,6 +10,7 @@ import (
 	"github.com/viant/datly/exec"
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
+	sqltemplate "github.com/viant/datly/sql/template"
 	"github.com/viant/sqlparser"
 	"github.com/viant/sqlparser/expr"
 	sqltext "github.com/viant/sqlparser/source"
@@ -310,6 +311,11 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 	if r.templateOrder != nil && r.templateOrder.tieBreaker != nil {
 		tieBreaker = r.templateOrder.tieBreaker
 	}
+	var authoredOrder *sqltemplate.AuthoredOrder
+	if r.templateOrder != nil {
+		authoredOrder = r.templateOrder.authoredOrder
+	}
+	var authoredPresent, authoredTiePresent bool
 	var whenPresent, tiePresent bool
 	var tieDirection string
 	for _, item := range items {
@@ -388,6 +394,16 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 				return "", err
 			}
 		}
+		if authoredOrder != nil {
+			authoredTiePresent = authoredTiePresent || matched.MatchesOutput(authoredOrder.TieBreaker)
+			if matched.MatchesOutput(authoredOrder.Column) {
+				name, err = r.authoredOrderExpression(projected, ordered, authoredOrder.Replacement)
+				if err != nil {
+					return "", err
+				}
+				authoredPresent = true
+			}
+		}
 		if tieBreaker != nil {
 			if !whenPresent && matched.MatchesOutput(string(tieBreaker.WhenColumn)) {
 				whenPresent = true
@@ -428,7 +444,22 @@ func (r selectorResolver) orderBy(source string) (string, error) {
 		}
 		result = append(result, name)
 	}
+	if authoredPresent && !authoredTiePresent {
+		name, err := r.authoredOrderExpression(projected, ordered, authoredOrder.TieBreaker)
+		if err != nil {
+			return "", err
+		}
+		result = append(result, name+" "+authoredOrder.TieDirection)
+	}
 	return strings.Join(result, ", "), nil
+}
+
+func (r selectorResolver) authoredOrderExpression(projected, ordered []dsql.ProjectionColumn, output string) (string, error) {
+	column, ambiguous := selectorOrderColumn(projected, output, true)
+	if ambiguous || column == nil {
+		return "", invalidOrdering("authored order field %q must be an unambiguous output", output)
+	}
+	return r.projectedOrderExpression(*column, output, ordered)
 }
 
 func selectorOrderColumn(columns []dsql.ProjectionColumn, name string, outputOnly bool) (*dsql.ProjectionColumn, bool) {

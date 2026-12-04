@@ -23,6 +23,7 @@ type ViewInput struct {
 	NonWindowSQL          string
 	NonWindowArgs         []any
 	OrderByUses           func(column, tieBreaker string, mcpOnly bool) (bool, error)
+	UseAuthoredOrder      func(AuthoredOrder) (bool, error)
 }
 
 type viewContext struct {
@@ -32,12 +33,14 @@ type viewContext struct {
 	dialect           *info.Dialect
 	transactionActive bool
 
-	expander       sqlmacro.ParentKeyExpander
-	bindings       *fragment.Bindings
-	nonWindowSQL   string
-	nonWindowArgs  []any
-	parentExpanded bool
-	orderByUses    func(column, tieBreaker string, mcpOnly bool) (bool, error)
+	expander         sqlmacro.ParentKeyExpander
+	bindings         *fragment.Bindings
+	nonWindowSQL     string
+	nonWindowArgs    []any
+	parentExpanded   bool
+	orderByUses      func(column, tieBreaker string, mcpOnly bool) (bool, error)
+	useAuthoredOrder func(AuthoredOrder) (bool, error)
+	authoredOrders   map[AuthoredOrder]struct{}
 }
 
 func newViewContext(input ViewInput, bindings *fragment.Bindings) *viewContext {
@@ -53,10 +56,11 @@ func newViewContext(input ViewInput, bindings *fragment.Bindings) *viewContext {
 			CompositeRows: input.ParentCompositeValues,
 			Exclude:       input.ExcludeParent,
 		},
-		bindings:      bindings,
-		nonWindowSQL:  input.NonWindowSQL,
-		nonWindowArgs: append([]any(nil), input.NonWindowArgs...),
-		orderByUses:   input.OrderByUses,
+		bindings:         bindings,
+		nonWindowSQL:     input.NonWindowSQL,
+		nonWindowArgs:    append([]any(nil), input.NonWindowArgs...),
+		orderByUses:      input.OrderByUses,
+		useAuthoredOrder: input.UseAuthoredOrder,
 	}
 }
 
@@ -74,6 +78,19 @@ func (v *viewContext) WhenSortedBy(column, tieBreaker string, mcpOnly bool) (boo
 // Deprecated: use WhenSortedBy.
 func (v *viewContext) OrderByUses(column, tieBreaker string, mcpOnly bool) (bool, error) {
 	return v.WhenSortedBy(column, tieBreaker, mcpOnly)
+}
+
+// WhenMCPSortedByUsing enables a projection for an admitted MCP sort. The
+// authored columns replace the caller's sort expression and break ties.
+func (v *viewContext) WhenMCPSortedByUsing(column, replacement, tieBreaker, tieDirection string) (bool, error) {
+	if v == nil || v.useAuthoredOrder == nil {
+		return false, nil
+	}
+	order := AuthoredOrder{Column: column, Replacement: replacement, TieBreaker: tieBreaker, TieDirection: tieDirection}
+	if _, ok := v.authoredOrders[order]; !ok {
+		return false, fmt.Errorf("unrecognized authored MCP sort declaration")
+	}
+	return v.useAuthoredOrder(order)
 }
 
 // ForUpdate renders the dialect's row-lock clause for an active transaction.

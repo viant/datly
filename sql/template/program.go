@@ -74,6 +74,7 @@ type compiled struct {
 	analysisSQL      string
 	orderProjection  string
 	orderVariants    []string
+	authoredOrders   map[AuthoredOrder]struct{}
 	constants        *constantBindings
 	allowEmptyInput  bool
 	unsafeRegistered bool
@@ -201,13 +202,17 @@ func (c Compiler) Compile() (Evaluator, error) {
 	}
 	var orderProjection string
 	var orderVariants []string
-	if viewUsed && (usesVariable(root.Statements(), "WhenSortedBy") || usesVariable(root.Statements(), "OrderByUses")) {
+	authoredOrders, err := compileAuthoredOrders(spans)
+	if err != nil {
+		return nil, err
+	}
+	if viewUsed && (len(authoredOrders) > 0 || usesVariable(root.Statements(), "WhenSortedBy") || usesVariable(root.Statements(), "OrderByUses")) {
 		orderProjection, orderVariants, err = prepareOrderProjection(analysisSQL)
 		if err != nil {
 			return nil, fmt.Errorf("analyze sort-only SQL projection: %w", err)
 		}
 	}
-	return &compiled{analysisSQL: analysisSQL, orderProjection: orderProjection, orderVariants: orderVariants, constants: constants, allowEmptyInput: allowEmptyInput, unsafeRegistered: unsafeUsed || fullInput,
+	return &compiled{analysisSQL: analysisSQL, orderProjection: orderProjection, orderVariants: orderVariants, authoredOrders: authoredOrders, constants: constants, allowEmptyInput: allowEmptyInput, unsafeRegistered: unsafeUsed || fullInput,
 		exec:          exec,
 		newState:      newState,
 		inputType:     inputType,
@@ -333,6 +338,7 @@ func (c *compiled) Evaluate(ctx context.Context, invocation Invocation) (Result,
 		return Result{}, fmt.Errorf("set SQL criteria context: %w", err)
 	}
 	view := newViewContext(invocation.View, bindings)
+	view.authoredOrders = c.authoredOrders
 	if err := state.SetValue(viewVariable, view); err != nil {
 		return Result{}, fmt.Errorf("set $%s SQL template context: %w", viewVariable, err)
 	}

@@ -165,6 +165,7 @@ func (b *Builder) Build(ctx context.Context, opts ...BuilderOption) (_ *cache.Pa
 				_, mcpRequest := xmcp.LookupContext(ctx)
 				options.templateOrder = &templateOrdering{options: options, projection: projection, mcpRequest: mcpRequest}
 				viewInput.OrderByUses = options.templateOrder.usesColumn
+				viewInput.UseAuthoredOrder = options.templateOrder.useAuthoredOrder
 			}
 		}
 		if options.selector != nil {

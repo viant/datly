@@ -145,3 +145,80 @@ FROM records`
 	require.Contains(t, mcpQuery.SQL, "budget AS budget")
 	require.Contains(t, mcpQuery.SQL, "ORDER BY budget DESC, id ASC")
 }
+
+func TestAuthoredMCPSortUsesPrivateOutputAndTie(t *testing.T) {
+	ctx := t.Context()
+	h := sqlite.New(t)
+	require.NoError(t, h.ExecStatements(ctx,
+		"CREATE TABLE records(id INTEGER PRIMARY KEY, status TEXT, rank INTEGER)",
+		"INSERT INTO records VALUES (21,'Live',0),(2,'Live',1),(6,'Live',1),(9,'Available',3)",
+	))
+	const source = `SELECT id, status,
+#if($View.WhenMCPSortedByUsing("status", "sort_key", "id", "ASC"))
+rank
+#else
+0
+#end
+AS sort_key FROM records`
+	evaluator, err := (sqltemplate.Compiler{Source: source, InputType: reflect.TypeFor[struct{}]()}).
+		Compile()
+	require.NoError(t, err)
+	policy := &spec.Selector{AllowOrderBy: true, AllowLimit: true, AllowPage: true,
+		Orderable: []spec.FieldPath{"status"}}
+	for _, tc := range []struct {
+		name, order string
+		mcp         bool
+		want        []int
+	}{
+		{"REST lexical", "status ASC", false, []int{9, 2, 6, 21}},
+		{"REST private tie", "id ASC", false, nil},
+		{"REST private rank", "sort_key ASC", false, nil},
+		{"MCP ascending", "status ASC", true, []int{21, 2, 6, 9}},
+		{"MCP descending", "status DESC", true, []int{9, 2, 6, 21}},
+		{"MCP ordinal", "2 ASC", true, []int{21, 2, 6, 9}},
+		{"MCP private tie", "status ASC,id DESC", true, nil},
+		{"MCP private rank", "sort_key ASC", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := ctx
+			if tc.mcp {
+				ctx = xmcp.WithContext(ctx, orderingMCPContext{})
+			}
+			var ids []int
+			for page := 1; page <= 2; page++ {
+				query, err := NewBuilder().Build(ctx, WithBuilderSQL(source), WithBuilderTemplate(evaluator),
+					WithBuilderInput(reflect.ValueOf(struct{}{})), WithBuilderSelectorPolicy(policy),
+					WithBuilderSelector(&xstate.Selector{OrderBy: tc.order, Limit: 2, Page: page}))
+				if tc.want == nil {
+					require.ErrorContains(t, err, "not allowed")
+					return
+				}
+				require.NoError(t, err)
+				rows, err := h.DB.QueryContext(ctx, query.SQL, query.Args...)
+				require.NoError(t, err)
+				for rows.Next() {
+					var id, rank int
+					var status string
+					require.NoError(t, rows.Scan(&id, &status, &rank))
+					ids = append(ids, id)
+				}
+				require.NoError(t, rows.Err())
+				require.NoError(t, rows.Close())
+			}
+			require.Equal(t, tc.want, ids)
+		})
+	}
+}
+
+func TestAuthoredMCPSortRejectsRequestDefinedColumns(t *testing.T) {
+	const source = `SELECT id, status,
+#if($View.WhenMCPSortedByUsing("status", "sort_key", $Unsafe.Tie, "ASC"))
+rank
+#else
+0
+#end
+AS sort_key FROM records`
+	_, err := (sqltemplate.Compiler{Source: source, InputType: reflect.TypeFor[struct{ Tie string }]()}).
+		Compile()
+	require.ErrorContains(t, err, "requires four string literals")
+}

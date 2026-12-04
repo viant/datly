@@ -7,21 +7,37 @@ import (
 
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
+	sqltemplate "github.com/viant/datly/sql/template"
 )
 
 // templateOrdering is request local. The selector still owns final ordering
 // validation. The template can only choose an authored projection branch.
 type templateOrdering struct {
-	options      *builderOptions
-	projection   string
-	mcpRequest   bool
-	parsed       bool
-	source       string
-	items        []selectorOrderItem
-	err          error
-	tieBreaker   *spec.OrderTieBreaker
-	tieDirection string
-	omitOrder    bool
+	options       *builderOptions
+	projection    string
+	mcpRequest    bool
+	parsed        bool
+	source        string
+	items         []selectorOrderItem
+	err           error
+	tieBreaker    *spec.OrderTieBreaker
+	tieDirection  string
+	omitOrder     bool
+	authoredOrder *sqltemplate.AuthoredOrder
+}
+
+func (t *templateOrdering) useAuthoredOrder(order sqltemplate.AuthoredOrder) (bool, error) {
+	if !t.mcpRequest || t.options.selector == nil || strings.TrimSpace(t.options.selector.OrderBy) == "" {
+		return false, nil
+	}
+	active, err := t.usesColumn(order.Column, "", true)
+	if active && t.authoredOrder != nil && *t.authoredOrder != order {
+		return false, fmt.Errorf("multiple authored MCP sorts matched the selector")
+	}
+	if active {
+		t.authoredOrder = &order
+	}
+	return active, err
 }
 
 func (t *templateOrdering) usesColumn(column, tieBreaker string, mcpOnly bool) (bool, error) {

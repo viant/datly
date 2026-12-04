@@ -126,6 +126,16 @@ Keep the projected names and positions identical across the template branches.
 The normal selector validates aliases, allowed columns and ordinals. Derived
 counts and identity probes use the branch without the sort-only expression.
 
+Use `$View.WhenMCPSortedByUsing("status", "status_rank", "id", "ASC")`
+when an explicit MCP selector needs a different projected sort value. The
+selector validates the caller's `status` term, then uses `status_rank` in the
+requested direction and appends `id ASC` if the caller did not already sort by
+an allowed `id` term. All four arguments are authored string literals. The
+replacement and tie-breaker must be unambiguous projected outputs. They enter
+the ORDER BY without becoming client-sortable. Keep the same SELECT columns
+in both branches. HTTP, default ordering, and derived summaries use the
+fallback projection, and the private order never enters a derived summary.
+
 Expose only needed operations. Selector options include `selectorProjection`, `selectorOrderBy`, `selectorCriteria`, `selectorLimit`, `selectorOffset`, `selectorPage`, `selectorNamespace`, `selectorFilterable`, `selectorOrderable`, `selectorSQLMethods`, `selectorDefaultOrder`, `selectorDefaultLimit`, `selectorNoLimit`, and `selectorOrderByColumns`.
 
 Use `selector_order_tie_breaker(view,'created_at:id')` to append an allowed
