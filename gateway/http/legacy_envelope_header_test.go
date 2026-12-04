@@ -40,7 +40,7 @@ func legacyHeaderHandler(t *testing.T, mode string, policy *spec.ResponseCompres
 	t.Helper()
 	required := true
 	calls := new(atomic.Int64)
-	c := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Scope: "example.com/records", Name: "records"}, Routes: []*spec.Route{{Method: "GET", Path: "/records"}, {Method: "HEAD", Path: "/records"}}, Settings: &spec.Settings{CaseFormat: "lc", ResponseCompression: policy}, Parameters: []*spec.Parameter{{Name: "Credential", Required: &required, ErrorStatusCode: 401, ErrorMessage: "source public missing credential", Source: spec.BindSource{Kind: "header", Name: "Authorization"}}, {Name: "Status", Source: spec.BindSource{Kind: "output", Name: "status"}}, {Name: "Rows", TypeExpr: "[]*legacyHeaderRow", Source: spec.BindSource{Kind: "output", Name: "view"}}}}
+	c := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Scope: "example.com/records", Name: "records"}, Routes: []*spec.Route{{Method: "GET", Path: "/records"}, {Method: "HEAD", Path: "/records"}, {Method: "PATCH", Path: "/records"}}, Settings: &spec.Settings{CaseFormat: "lc", ResponseCompression: policy}, Parameters: []*spec.Parameter{{Name: "Credential", Required: &required, ErrorStatusCode: 401, ErrorMessage: "source public missing credential", Source: spec.BindSource{Kind: "header", Name: "Authorization"}}, {Name: "Status", Source: spec.BindSource{Kind: "output", Name: "status"}}, {Name: "Rows", TypeExpr: "[]*legacyHeaderRow", Source: spec.BindSource{Kind: "output", Name: "view"}}}}
 	if readerMetadata {
 		c.RootView = &spec.View{Name: "records", TypeName: "legacyHeaderRow", Source: &spec.ViewSource{SQL: "SELECT 1 AS ID"}}
 	}
@@ -61,6 +61,8 @@ func legacyHeaderHandler(t *testing.T, mode string, policy *spec.ResponseCompres
 			return nil, &legacy.Error{Code: stdhttp.StatusForbidden, Message: "authored read denial", Err: cause}
 		case "explicit-not-found":
 			return nil, &legacy.Error{Code: stdhttp.StatusNotFound, Message: "authored missing record", Err: cause}
+		case "wrapped-legacy-not-found":
+			return nil, fmt.Errorf("private wrapper: %w", &legacy.Error{Code: stdhttp.StatusNotFound, Message: "authored missing record", Err: cause})
 		case "wrapped-legacy-denial":
 			return nil, fmt.Errorf("private wrapper: %w", &legacy.Error{Code: stdhttp.StatusForbidden, Message: "authored read denial", Err: cause})
 		case "typed":
@@ -76,8 +78,12 @@ func legacyHeaderHandler(t *testing.T, mode string, policy *spec.ResponseCompres
 			return nil, &modern.Error{Code: 409, Cause: cause, Payload: map[string]any{"authored": true}}
 		case "nil":
 			return nil, &modern.Error{Code: 409, Cause: cause, Payload: nil}
-		case "response":
-			return nil, &modern.Error{Code: 409, Cause: cause, Payload: modern.NewBuffered(modern.WithBytes([]byte("authored bytes")), modern.WithStatusCode(409), modern.WithHeader("Content-Type", "application/x-authored"), modern.WithHeader("X-Owner", "app"))}
+		case "response", "forbidden-response":
+			code := 409
+			if mode == "forbidden-response" {
+				code = stdhttp.StatusForbidden
+			}
+			return nil, &modern.Error{Code: code, Cause: cause, Payload: modern.NewBuffered(modern.WithBytes([]byte("authored bytes")), modern.WithStatusCode(code), modern.WithHeader("Content-Type", "application/x-authored"), modern.WithHeader("X-Owner", "app"))}
 		default:
 			t.Fatalf("unknown mode %s", mode)
 			return nil, nil
@@ -100,7 +106,7 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 		if compressed {
 			policy = &spec.ResponseCompression{Encoding: "gzip", MinSizeBytes: 0}
 		}
-		for _, mode := range []string{"binding", "plain", "success", "typed", "wrapped-typed", "joined-typed", "map", "nil", "response"} {
+		for _, mode := range []string{"binding", "plain", "success", "typed", "wrapped-typed", "joined-typed", "map", "nil", "response", "forbidden-response", "explicit-forbidden", "wrapped-legacy-denial", "explicit-not-found", "wrapped-legacy-not-found"} {
 			t.Run(fmt.Sprintf("gzip%v/%s", compressed, mode), func(t *testing.T) {
 				h, calls := legacyHeaderHandler(t, mode, policy, false)
 				server := httptest.NewServer(h)
@@ -109,8 +115,14 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 				defer transport.CloseIdleConnections()
 				client := &stdhttp.Client{Transport: transport}
 				methods := []string{"GET"}
-				if mode == "binding" || mode == "plain" || mode == "typed" || mode == "response" {
+				raw := mode == "response" || mode == "forbidden-response"
+				forbidden := mode == "explicit-forbidden" || mode == "wrapped-legacy-denial"
+				notFound := mode == "explicit-not-found" || mode == "wrapped-legacy-not-found"
+				if mode == "binding" || mode == "plain" || mode == "typed" || raw || forbidden || notFound {
 					methods = append(methods, "HEAD")
+				}
+				if forbidden || mode == "forbidden-response" || notFound {
+					methods = append(methods, "PATCH")
 				}
 				for _, method := range methods {
 					rec := httptest.NewRecorder()
@@ -148,11 +160,20 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 					if mode == "success" {
 						status = 200
 					}
-					if mode == "response" {
+					if forbidden || mode == "forbidden-response" {
+						status = stdhttp.StatusForbidden
+					}
+					if notFound {
+						status = stdhttp.StatusNotFound
+					}
+					if raw {
 						contentType = "application/x-authored"
 					}
-					if rec.Code != status || res.StatusCode != status || rec.Header().Get("Content-Type") != contentType || res.Header.Get("Content-Type") != contentType {
-						t.Fatalf("method=%s recorder%d/%s network%d/%s", method, rec.Code, rec.Header().Get("Content-Type"), res.StatusCode, res.Header.Get("Content-Type"))
+					if rec.Code != status || res.StatusCode != status {
+						t.Fatalf("method=%s recorder=%d network=%d", method, rec.Code, res.StatusCode)
+					}
+					if rec.Header().Get("Content-Type") != contentType || res.Header.Get("Content-Type") != contentType {
+						t.Errorf("method=%s recorder%d/%s network%d/%s", method, rec.Code, rec.Header().Get("Content-Type"), res.StatusCode, res.Header.Get("Content-Type"))
 					}
 					if method == "HEAD" {
 						if len(wire) != 0 || rec.Body.Len() != 0 || res.ContentLength <= 0 {
@@ -161,7 +182,7 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 						continue
 					}
 					decoded := wire
-					if compressed && mode != "response" {
+					if compressed && !raw {
 						if res.Header.Get("Content-Encoding") != "gzip" || rec.Header().Get("Content-Encoding") != "gzip" {
 							t.Fatal("existing compression missing")
 						}
@@ -175,10 +196,28 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 					if mode == "map" && string(decoded) != `{"authored":true}` {
 						t.Fatalf("map owner %s", decoded)
 					}
-					if mode == "response" && (string(decoded) != "authored bytes" || res.Header.Get("X-Owner") != "app") {
+					if raw && (string(decoded) != "authored bytes" || res.Header.Get("X-Owner") != "app") {
 						t.Fatal("explicit Response changed")
 					}
-					if strings.Contains(string(decoded), "PRIVATE") || strings.Contains(string(decoded), "private wrapper") || strings.Contains(string(decoded), "private joined") {
+					if forbidden || notFound {
+						expected := `{"status":"error","message":"authored read denial","errors":["authored read denial"],"rows":null,"other":null}`
+						switch mode {
+						case "explicit-not-found":
+							expected = `{"status":"error","message":"authored missing record","errors":["authored missing record"],"rows":null,"other":null}`
+						case "wrapped-legacy-not-found":
+							expected = `{"status":"error","message":"private wrapper: authored missing record","rows":null,"other":null}`
+						case "wrapped-legacy-denial":
+							expected = `{"status":"error","message":"private wrapper: authored read denial","rows":null,"other":null}`
+						}
+						recorded := rec.Body.Bytes()
+						if compressed {
+							recorded = decodeGzip(t, recorded)
+						}
+						if string(decoded) != expected || string(decoded) != string(recorded) {
+							t.Fatalf("JSON error envelope changed: %s", decoded)
+						}
+					}
+					if strings.Contains(string(decoded), "PRIVATE") || (mode != "wrapped-legacy-denial" && mode != "wrapped-legacy-not-found" && strings.Contains(string(decoded), "private wrapper")) || strings.Contains(string(decoded), "private joined") {
 						t.Fatalf("private diagnostics leaked: %s", decoded)
 					}
 				}
@@ -198,7 +237,7 @@ func TestLegacyReaderDenialsKeepJSONContentType(t *testing.T) {
 		{"lookup-not-found", "application/json", stdhttp.StatusNotFound},
 		{"explicit-forbidden", "application/json", stdhttp.StatusForbidden},
 		{"explicit-not-found", "application/json", stdhttp.StatusNotFound},
-		{"wrapped-legacy-denial", "text/plain; charset=utf-8", stdhttp.StatusForbidden},
+		{"wrapped-legacy-denial", "application/json", stdhttp.StatusForbidden},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			h, calls := legacyHeaderHandler(t, tc.mode, nil, true)

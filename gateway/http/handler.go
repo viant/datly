@@ -15,7 +15,6 @@ import (
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/spec"
 	xexec "github.com/viant/xdatly/exec"
-	legacyresponse "github.com/viant/xdatly/handler/response"
 	xlogger "github.com/viant/xdatly/logger"
 	xresponse "github.com/viant/xdatly/response"
 )
@@ -314,7 +313,7 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 			return
 		}
 		if applicable {
-			legacyEnvelopeTextType = !isJSONReaderDenial(req.Method, execErr, statusCode)
+			legacyEnvelopeTextType = statusCode != stdhttp.StatusForbidden && statusCode != stdhttp.StatusNotFound
 			actual = legacy
 		} else if fallback, owned := readerlookup.Fallback(execErr, statusCode); owned {
 			actual = fallback
@@ -346,21 +345,6 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 		return
 	}
 	h.writeEncoded(ctx, writer, req, statusCode, actual)
-}
-
-// Reader denials retain their JSON media type even when encoded using the
-// component's legacy status envelope. Other synthesized errors keep text/plain.
-func isJSONReaderDenial(method string, err error, statusCode int) bool {
-	if _, classified := readerlookup.Fallback(err, statusCode); classified {
-		return true
-	}
-	if (method != stdhttp.MethodGet && method != stdhttp.MethodHead) ||
-		(statusCode != stdhttp.StatusForbidden && statusCode != stdhttp.StatusNotFound) {
-		return false
-	}
-	// Match the direct public business error selected by the envelope encoder.
-	explicit, ok := err.(*legacyresponse.Error)
-	return ok && explicit != nil && explicit.Code == statusCode && explicit.Message != ""
 }
 
 func (h *Handler) canHandle(req *stdhttp.Request) bool {
