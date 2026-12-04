@@ -20,9 +20,8 @@ type WireContract struct {
 	Binary             bool
 }
 
-// JSONWireType is an optional declaration for custom JSON marshalers whose
-// successful wire value has a stable, separately typed shape. OpenAPI uses the
-// declared type instead of treating the marshaler as arbitrary JSON.
+// JSONWireType declares the stable JSON shape of a custom marshaler or a
+// whole-value inline field. An effective field policy takes precedence.
 type JSONWireType interface {
 	JSONWireType() reflect.Type
 }
@@ -68,6 +67,19 @@ func (p *Plan) Wire(format string) (WireContract, error) {
 			return WireContract{}, fmt.Errorf("output presentation requires a wire schema projection from the compiled output owner")
 		}
 		result.Type = p.typeOf
+		// An inline array has no object envelope to infer. Use its declaration
+		// only when it describes the full, unprojected response.
+		t := p.typeOf
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if p.representation == nil && len(p.exclude) == 0 && reflect.PointerTo(t).Implements(reflect.TypeFor[JSONWireType]()) {
+			result.Type = reflect.New(t).Interface().(JSONWireType).JSONWireType()
+			if result.Type == nil {
+				return WireContract{}, fmt.Errorf("custom JSON wire type is nil")
+			}
+			break
+		}
 		if p.jsonEncoder != nil {
 			result.JSON, err = p.jsonEncoder.Wire()
 		} else if p.standardJSON != nil {
@@ -75,18 +87,6 @@ func (p *Plan) Wire(format string) (WireContract, error) {
 		}
 		if err != nil {
 			return WireContract{}, err
-		}
-		candidate := reflect.New(p.typeOf)
-		if p.typeOf.Kind() == reflect.Pointer {
-			candidate = reflect.New(p.typeOf.Elem())
-		}
-		if declared, ok := candidate.Interface().(JSONWireType); ok {
-			wireType := declared.JSONWireType()
-			if wireType == nil {
-				return WireContract{}, fmt.Errorf("custom JSON wire type is nil")
-			}
-			result.JSON = nil
-			result.Type = wireType
 		}
 	case "csv":
 		if p.rows == nil {

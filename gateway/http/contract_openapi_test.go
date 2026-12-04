@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/viant/bindly"
 	"github.com/viant/datly/bootstrap"
 	"github.com/viant/datly/gateway/openapi/openapi3"
@@ -38,6 +39,61 @@ type docPolicyOutput struct {
 	*DocPolicyMethods
 	Public string
 	Secret string
+}
+
+// The static declaration must never replace the caller's effective representation.
+func (*docPolicyOutput) JSONWireType() reflect.Type { return reflect.TypeFor[docPolicyOutput]() }
+
+type batchWireItem struct {
+	ID int `json:"id"`
+}
+
+type batchWireOutput struct {
+	Items []batchWireItem `jsonx:"inline"`
+}
+
+func (*batchWireOutput) JSONWireType() reflect.Type { return reflect.TypeFor[[]batchWireItem]() }
+
+func TestOpenAPIInlineBatchMatchesHTTPBody(t *testing.T) {
+	type input struct{}
+	component := &spec.Component{
+		Key:      spec.Key{Kind: spec.KindComponent, Name: "InlineBatch"},
+		Routes:   []*spec.Route{{Method: "GET", Path: "/api/batch"}},
+		Settings: &spec.Settings{CaseFormat: "lc"},
+	}
+	artifact, err := bootstrap.BuildArtifact(bootstrap.ArtifactInput{Component: component, InputType: reflect.TypeFor[input](), OutputType: reflect.TypeFor[batchWireOutput]()})
+	require.NoError(t, err)
+	entry, err := artifact.Registration(registry.RegisteredComponent{Handler: custom.NewFunc(func(context.Context, *input) (*batchWireOutput, error) {
+		return &batchWireOutput{Items: []batchWireItem{{ID: 7}}}, nil
+	})})
+	require.NoError(t, err)
+	entries := []*registry.RegisteredComponent{entry}
+	rt, err := druntime.NewRuntime(entries)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+	h, err := (Config{APIPrefix: "/api", Meta: Meta{OpenApiURI: "/meta"}, OpenAPI: &OpenAPIConfig{Info: openapi3.Info{Title: "Batch", Version: "1"}}}).Build(t.Context(), HandlerInput{Runtime: rt, Components: entries})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/batch", nil))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.JSONEq(t, `[{"id":7}]`, rec.Body.String())
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/meta/batch?format=json", nil))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	var doc openapi3.OpenAPI
+	require.NoError(t, yaml.Unmarshal(rec.Body.Bytes(), &doc))
+	schema := doc.Paths["/api/batch"].Get.Responses["200"].Content["application/json"].Schema
+	require.Equal(t, "array", schema.Type)
+	require.NotNil(t, schema.Items)
+	item := schema.Items
+	if item.Ref != "" {
+		item = doc.Components.Schemas[strings.TrimPrefix(item.Ref, "#/components/schemas/")]
+	}
+	require.NotNil(t, item)
+	require.Contains(t, item.Properties, "id")
 }
 
 func (*docPolicyInput) Contract(ctx context.Context, b bindly.Binder) (*xcontract.Policy, error) {
