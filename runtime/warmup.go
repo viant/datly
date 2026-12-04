@@ -3,16 +3,20 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/viant/bindly/locator"
 	"github.com/viant/bindly/provider/values"
+	"github.com/viant/bindly/xform/conv"
 	"github.com/viant/datly/bootstrap/cacheconfig"
 	dexec "github.com/viant/datly/exec"
 	handlerengine "github.com/viant/datly/runtime/handler/engine"
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
+	"github.com/viant/xdatly/handler"
 	handlerexec "github.com/viant/xdatly/handler/exec"
+	"github.com/viant/xdatly/state"
 )
 
 // Warmup binds each authored root cache case through the canonical component
@@ -198,6 +202,15 @@ func (w *Warmup) executeTarget(ctx context.Context, prepare bool, fields map[str
 				return fmt.Errorf("unknown warmup parameter %q", name)
 			}
 			location := field.Binding().Location
+			// The reader also looks up this capability without a destination type.
+			// Materialize the declared selectors once so input binding and lookup agree.
+			if location.Kind == string(handler.SelectorsKey) && location.In == "" && field.SourceType() == reflect.TypeFor[state.Selectors]() {
+				converted, err := (conv.ValueConverter{}).Convert(value, field.SourceType())
+				if err != nil {
+					return fmt.Errorf("warmup parameter %s: %w", name, err)
+				}
+				value = converted
+			}
 			if byKind[location.Kind] == nil {
 				byKind[location.Kind] = map[string]any{}
 			}

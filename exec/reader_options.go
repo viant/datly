@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	sqlxread "github.com/viant/sqlx/io/read"
+	"github.com/viant/sqlx/io/read/cache"
 )
 
 // ReaderOptions are trusted invocation controls, shared by nested reader work.
@@ -22,6 +23,9 @@ type ReaderOptions struct {
 	RefreshCache bool
 	CacheOnly    bool
 	QueryScope   *sqlxread.QueryScope
+	// IndexCoverage requests independent scalar-key results on this component's
+	// unpartitioned, cache-only root read. It is local to this invocation.
+	IndexCoverage *cache.IndexCoverage `json:"-"`
 }
 type readerOptionsKey struct{}
 

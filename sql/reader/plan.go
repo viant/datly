@@ -44,6 +44,7 @@ type RelationPlan struct {
 
 // Plan is immutable reader execution metadata compiled during bootstrap.
 type Plan struct {
+	hasWarmupBoundary  bool
 	selectorCompanion  *selectorcompanion.BindingPlan
 	staticProjection   *dsql.StaticProjection
 	staticTemplate     sqltemplate.Evaluator
@@ -63,6 +64,7 @@ type Plan struct {
 // PlanConfig contains compiler-owned inputs used to assemble one final reader
 // plan. The temporary maps do not escape into runtime plan state.
 type PlanConfig struct {
+	Parameters         []*spec.Parameter
 	SelectorCompanion  *selectorcompanion.BindingPlan
 	SelectorBindings   []SelectorBindingPlan
 	ViewIndex          *ViewIndex
@@ -103,6 +105,16 @@ func NewPlan(config PlanConfig) (*Plan, error) {
 		Root:               root,
 		views:              views,
 		collection:         config.Collection,
+	}
+	for _, parameter := range config.Parameters {
+		if parameter == nil {
+			continue
+		}
+		for _, p := range parameter.Predicates {
+			if p != nil && p.Boundary {
+				result.hasWarmupBoundary = true
+			}
+		}
 	}
 	if companion := config.SelectorCompanion; companion != nil {
 		if config.ViewIndex == nil {

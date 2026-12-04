@@ -159,6 +159,9 @@ func (m rootCacheMatcher) apply(ctx context.Context, connection dsql.Connection)
 	}
 	m.query.By = strings.TrimSpace(settings.IndexColumn)
 	m.query.In = values
+	if m.session.CacheOnly && root.Partitioner == nil {
+		m.query.Coverage = dexec.ReaderOptionsFromContext(ctx).IndexCoverage
+	}
 	m.query.IdentitySQL = identity.SQL
 	m.query.IdentityArgs = identity.Args
 	m.query.Limit = identity.Limit

@@ -7,9 +7,12 @@ import (
 )
 
 func stripRelationFilterTokens(sqlText string) string {
-	sqlText = stripColumnInTokens(sqlText)
-	sqlText = stripRelationCriteriaTokens(sqlText)
-	return normalizeRelationTokenSpacing(cleanupDanglingWhere(sqlText))
+	stripped := stripRelationCriteriaTokens(stripColumnInTokens(sqlText))
+	if stripped == sqlText {
+		// Exact warmups use the ordinary SQL text as cache metadata.
+		return sqlText
+	}
+	return normalizeRelationTokenSpacing(stripped)
 }
 
 func stripRelationCriteriaTokens(sqlText string) string {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/viant/datly/exec"
 	readerpredicate "github.com/viant/datly/runtime/predicate/velty"
 	"github.com/viant/datly/spec"
 	"github.com/viant/datly/typecatalog"
@@ -21,6 +22,38 @@ type availablePredicate struct{}
 
 func (*availablePredicate) Compute(context.Context, any) (*xpredicate.Criteria, error) {
 	return nil, nil
+}
+
+type availableBoundary struct{}
+
+func (*availableBoundary) ComputeBoundary(context.Context, any, ...any) (*exec.WarmupBoundary, error) {
+	return nil, nil
+}
+
+func TestTranscriptionValidatesBoundaryPredicateAuthority(t *testing.T) {
+	const pkg = "example.com/security"
+	catalog := typecatalog.NewCatalog()
+	if err := catalog.Register(typecatalog.TypeOriginPackage, x.NewType(reflect.TypeFor[availableBoundary](), x.WithPkgPath(pkg), x.WithName("Bounds"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method string
+		valid  bool
+	}{{"WithBoundaryPredicate", true}, {"WithPredicate", false}, {"WithAuthPredicate", false}} {
+		t.Run(tc.method, func(t *testing.T) {
+			source := &Source{Scope: "example.com/app", Connector: "main", Name: "Report", Types: catalog, Text: `#import('security','example.com/security')
+#setting($_ = $route('/report','GET'))
+#define($_ = $Period<string>(query/period).Required().` + tc.method + `(1,'handler','security.Bounds','months',24))
+SELECT 1 AS id`}
+			_, err := NewCompiler().Compile(t.Context(), source)
+			if tc.valid && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "predicate.Handler")) {
+				t.Fatalf("invalid handler classification: %v", err)
+			}
+		})
+	}
 }
 
 type incompatiblePredicate struct{}

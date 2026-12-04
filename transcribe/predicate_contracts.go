@@ -2,7 +2,9 @@ package transcribe
 
 import (
 	"fmt"
+	"github.com/viant/datly/exec"
 	"reflect"
+	"strings"
 
 	readerpredicate "github.com/viant/datly/runtime/predicate/velty"
 	"github.com/viant/datly/spec"
@@ -22,7 +24,8 @@ func compilePredicateContracts(component *spec.Component, catalog *typecatalog.C
 	if err != nil {
 		return err
 	}
-	variadicHandlers := make(map[string]bool, len(references))
+	type accepted struct{ handler, variadic, boundary bool }
+	handlers := make(map[string]accepted, len(references))
 	if len(references) != 0 {
 		if catalog == nil {
 			return fmt.Errorf("compile predicate: type authority is required")
@@ -50,10 +53,11 @@ func compilePredicateContracts(component *spec.Component, catalog *typecatalog.C
 			if err != nil {
 				return err
 			}
-			variadicHandlers[name] = variadic
-			if !implements && !variadic {
-				return fmt.Errorf("compile predicate: handler predicate type %q does not implement predicate.Handler", name)
+			boundary, err := shape.New(descriptor, resolver.Descriptor).Implements(reflect.TypeFor[exec.WarmupBoundaryPredicate](), true)
+			if err != nil {
+				return err
 			}
+			handlers[name] = accepted{handler: implements, variadic: variadic, boundary: boundary}
 		}
 	}
 	if err := (readerpredicate.DefinitionCompiler{Context: context}).Compile(component); err != nil {
@@ -64,10 +68,24 @@ func compilePredicateContracts(component *spec.Component, catalog *typecatalog.C
 			continue
 		}
 		for _, definition := range parameter.Predicates {
-			if definition == nil || len(definition.Args) == 0 || (len(definition.Args) == 1 && len(definition.HandlerArgs) == 0) {
+			if definition == nil || len(definition.Args) == 0 {
 				continue
 			}
-			if variadic, found := variadicHandlers[definition.Args[0]]; found && !variadic {
+			name := definition.Args[0]
+			types, found := handlers[name]
+			if !found || !strings.EqualFold(definition.Name, "handler") {
+				continue
+			}
+			if definition.Boundary {
+				if !types.boundary {
+					return fmt.Errorf("compile predicate: handler predicate type %q does not implement exec.WarmupBoundaryPredicate", name)
+				}
+				continue
+			}
+			if !types.handler && !types.variadic {
+				return fmt.Errorf("compile predicate: handler predicate type %q does not implement predicate.Handler", name)
+			}
+			if !types.variadic && (len(definition.Args) > 1 || len(definition.HandlerArgs) > 0) {
 				return fmt.Errorf("handler predicate %q requires predicate.VariadicHandler to accept arguments", definition.Args[0])
 			}
 		}

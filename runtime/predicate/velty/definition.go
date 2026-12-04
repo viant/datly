@@ -2,6 +2,7 @@ package velty
 
 import (
 	"fmt"
+	"github.com/viant/datly/exec"
 	"reflect"
 	"strings"
 
@@ -90,6 +91,17 @@ func (c DefinitionCompiler) Compile(component *spec.Component) error {
 				}
 				if descriptor.Type == nil {
 					return fmt.Errorf("compile predicate %s for %s: handler predicate type %q is present in source but not linked into this binary; run datly link sync and rebuild the binary", definition.Name, param.Name, name)
+				}
+				if definition.Boundary {
+					ok, err := shape.New(descriptor, nil).Implements(reflect.TypeFor[exec.WarmupBoundaryPredicate](), true)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						return fmt.Errorf("compile boundary predicate %q: expected exec.WarmupBoundaryPredicate", name)
+					}
+					definition.Args[0] = name
+					continue
 				}
 				implements, contractErr := shape.New(descriptor, nil).Implements(reflect.TypeFor[xpredicate.Handler](), true)
 				if contractErr != nil {

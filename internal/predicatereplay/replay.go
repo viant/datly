@@ -5,6 +5,7 @@ package predicatereplay
 import (
 	"context"
 	"fmt"
+	"github.com/viant/datly/exec"
 	"github.com/viant/datly/spec"
 )
 
@@ -14,14 +15,17 @@ type entry struct {
 	Args []any
 }
 type State struct {
-	owner       any
-	entries     map[any][]entry
-	positions   map[any]int
-	replay      bool
-	identities  map[*spec.Predicate]bool
-	includeAuth bool
-	active      map[*spec.Predicate]bool
-	auth        bool
+	fill         *Fill
+	fillIdentity bool
+	coverage     *exec.WarmupBoundary
+	owner        any
+	entries      map[any][]entry
+	positions    map[any]int
+	replay       bool
+	identities   map[*spec.Predicate]bool
+	includeAuth  bool
+	active       map[*spec.Predicate]bool
+	auth         bool
 }
 
 func Capture(ctx context.Context) (context.Context, *State) {
@@ -40,13 +44,21 @@ func (s *State) Probe(ctx context.Context, identities map[*spec.Predicate]bool, 
 
 func Lookup(ctx context.Context, occurrence any, definition *spec.Predicate) (string, []any, bool, error) {
 	s, _ := ctx.Value(key{}).(*State)
+	if definition != nil && definition.Boundary {
+		if s == nil || s.fill == nil {
+			return "", nil, true, nil
+		}
+		if entries := s.entries[occurrence]; len(entries) > 0 {
+			return entries[0].SQL, entries[0].Args, true, nil
+		}
+	}
 	if s == nil || !s.replay {
 		return "", nil, false, nil
 	}
 	if definition == nil {
 		return "", nil, true, fmt.Errorf("predicate probe lacks a compiled definition")
 	}
-	if (definition.Auth && !s.includeAuth) || (!definition.Auth && !s.identities[definition]) {
+	if !s.fillIdentity && ((definition.Auth && !s.includeAuth) || (!definition.Auth && !s.identities[definition])) {
 		return "", nil, true, nil
 	}
 	index := s.positions[occurrence]

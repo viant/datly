@@ -3,6 +3,7 @@ package velty
 import (
 	"context"
 	"fmt"
+	dexec "github.com/viant/datly/exec"
 	"github.com/viant/datly/internal/invocationbinder"
 	"github.com/viant/datly/internal/predicatereplay"
 	"reflect"
@@ -103,6 +104,9 @@ func Compile(input CompileInput) (*Program, error) {
 			if !ok {
 				return nil, fmt.Errorf("predicate %q is not registered", definition.Name)
 			}
+			if definition.Boundary && (definition.Auth || definition.ApplyWhenAbsent || !strings.EqualFold(definition.Name, "handler")) {
+				return nil, fmt.Errorf("boundary predicate on %s requires a dedicated handler", param.Name)
+			}
 			compiled := compiledPredicate{
 				group:           definition.Group,
 				definition:      definition,
@@ -113,7 +117,7 @@ func Compile(input CompileInput) (*Program, error) {
 			}
 			var err error
 			if entry.handler {
-				compiled.handlerType, err = resolveHandlerType(input.Lookup, definition.Args)
+				compiled.handlerType, err = resolveHandlerType(input.Lookup, definition.Args, definition.Boundary)
 				if err == nil {
 					compiled.handlerArgs, err = compileHandlerArgs(compiled.handlerType, definition)
 				}
@@ -173,7 +177,7 @@ func hasPredicateMetadata(component *spec.Component) bool {
 	return false
 }
 
-func resolveHandlerType(lookup LookupType, args []string) (reflect.Type, error) {
+func resolveHandlerType(lookup LookupType, args []string, boundary bool) (reflect.Type, error) {
 	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 		return nil, fmt.Errorf("handler predicate requires an absolute type name")
 	}
@@ -189,6 +193,12 @@ func resolveHandlerType(lookup LookupType, args []string) (reflect.Type, error) 
 		return nil, fmt.Errorf("handler predicate type %q was not found", args[0])
 	}
 	rType = derefType(rType)
+	if boundary {
+		if !reflect.PointerTo(rType).Implements(reflect.TypeFor[dexec.WarmupBoundaryPredicate]()) {
+			return nil, fmt.Errorf("%v does not implement exec.WarmupBoundaryPredicate", rType)
+		}
+		return rType, nil
+	}
 	if !reflect.PointerTo(rType).Implements(reflect.TypeFor[xpredicate.Handler]()) && !reflect.PointerTo(rType).Implements(reflect.TypeFor[xpredicate.VariadicHandler]()) {
 		return nil, fmt.Errorf("%v does not implement predicate.Handler", rType)
 	}
@@ -225,7 +235,7 @@ func compileHandlerArgs(typ reflect.Type, definition *spec.Predicate) ([]any, er
 		args = append(args, arg)
 	}
 	args = append(args, definition.HandlerArgs...)
-	if len(args) > 0 && !reflect.PointerTo(typ).Implements(reflect.TypeFor[xpredicate.VariadicHandler]()) {
+	if !definition.Boundary && len(args) > 0 && !reflect.PointerTo(typ).Implements(reflect.TypeFor[xpredicate.VariadicHandler]()) {
 		return nil, fmt.Errorf("%v requires predicate.VariadicHandler to accept arguments", typ)
 	}
 	for _, arg := range args {

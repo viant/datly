@@ -89,6 +89,12 @@ successful metadata roundtrip does not establish that path. No fixed row capacit
 throughput, supported production cluster configuration or current vendor-version
 qualification is claimed here. See [status](status.md) for the release boundary.
 
+## Independent keys in a cache-only batch
+
+A trusted caller serving independent scalar-key results can set `IndexCoverage` to a fresh `*cache.IndexCoverage` in `exec.ReaderOptions{CacheOnly: true}`. Datly applies the option to the unpartitioned root after the existing authorization, identity, projection and window checks. A successful Aerospike selected-population lookup returns the published generation, index column and distinct covered keys in first-requested order. Covered keys include groups published with zero rows. The caller can omit an uncovered item while retaining its published siblings. When every selected key misses, the indexed lookup remains a miss. Consume coverage only on a successful read with a populated generation. The result is invocation-local and must not be shared between concurrent requests.
+
+Ordinary reads retain whole-query SQL fallback on incomplete coverage. A caller requesting partial publication status must treat an exact lazy hit separately from a published snapshot.
+
 ## Warmup query cases
 
 The DQL parser supports a dedicated connector, an index column/parameter and case
@@ -108,6 +114,25 @@ Configured `CacheWarmupSettings` additionally exposes `Name`, `Priority`,
 `Limit`, `MaxCases`, `FieldNames`, `IndexColumn`, `IndexParameter`, `IndexMeta`,
 `Connector`, `CaseRefs` and `Cases`. Per-case field names and excluded defaults
 belong to the typed settings; do not invent DQL options for every Go field.
+
+When source SQL uses the native field selection to choose its fact table or joins, warm each required selection separately. `FieldNames` selects columns to store. Supply the logical selection through the reader's typed `kind=selectors` input. For example, a typed cache policy can set the following cases for a reader with a `Selection state.Selectors` input and a `facts` view. Each JSON string is one case value.
+
+```json
+{
+  "cases": [{
+    "set": [{
+      "name": "Selection",
+      "excludeDefault": true,
+      "values": [
+        "[{\"Name\":\"facts\",\"Fields\":[\"campaign_id\",\"clicks\"]}]",
+        "[{\"Name\":\"facts\",\"Fields\":[\"campaign_id\",\"clicks\",\"data_spend\"]}]"
+      ]
+    }]
+  }]
+}
+```
+
+Use the same selector column names and ordering as the ordinary request. Preparation and fill bind the native selector for each case. Exact cache replay then uses the resulting query and arguments. A projection that changes row membership needs its own matching query.
 
 A cache may declare several warmups: the singular `Warmup` plus an ordered
 plural `Warmups` list, with named reusable case sets in `SharedCases`. The

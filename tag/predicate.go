@@ -30,6 +30,9 @@ func PredicateValue(predicate *spec.Predicate) (string, error) {
 	if predicate.Group > 0 {
 		values = append(values, "group="+strconv.Itoa(predicate.Group))
 	}
+	if predicate.Boundary {
+		values = append(values, "boundary=true")
+	}
 	if predicate.Auth {
 		values = append(values, "auth=true")
 	}
@@ -118,6 +121,13 @@ func ParsePredicates(structTag reflect.StructTag) ([]*spec.Predicate, error) {
 				}
 				predicate.Group = group
 				return nil
+			case "boundary":
+				value, err := decodeScalarValue(rawValue)
+				if err != nil {
+					return err
+				}
+				predicate.Boundary, err = parseBool("predicate boundary", value)
+				return err
 			case "auth":
 				value, err := decodeScalarValue(rawValue)
 				if err != nil {
