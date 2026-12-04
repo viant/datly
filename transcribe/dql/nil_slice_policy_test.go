@@ -69,3 +69,24 @@ func TestNilSlicePolicyRejectsMalformedDirectives(t *testing.T) {
 		})
 	}
 }
+
+func TestPhysicalMissNullDataRouteTag(t *testing.T) {
+	component, err := parseComponentSource("example.com/output", "Records", `#setting($_ = $route('/records/{id}', 'GET'))
+#setting($_ = $nil_slice_policy('null'))
+#setting($_ = $physical_identity_miss_null_data('/records/{id}'))
+SELECT id FROM records`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := dtag.SettingsFromSpec(component.Settings).StructTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := dtag.ParseSettings(reflect.StructTag(tag))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.Output.PhysicalIdentityMissNullDataPath; got != "/records/{id}" {
+		t.Fatalf("settings tag %s: %q", tag, got)
+	}
+}

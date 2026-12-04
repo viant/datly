@@ -87,6 +87,10 @@ type OutputSettings struct {
 	Exclude        []string `json:"exclude,omitempty"`
 	OmitEmpty      bool     `json:"omitEmpty,omitempty"`
 	Title          string   `json:"title,omitempty"`
+
+	// PhysicalIdentityMissNullDataPath selects one declared GET route whose
+	// native, root-owned physical identity miss should encode a nil data slice.
+	PhysicalIdentityMissNullDataPath string `json:"physicalIdentityMissNullDataPath,omitempty"`
 }
 
 // GenerationSettings contains transcription controls that are consumed while

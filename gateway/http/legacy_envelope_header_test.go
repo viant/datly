@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/viant/datly/bootstrap"
+	"github.com/viant/datly/internal/readerlookup"
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/runtime/handler/custom"
 	"github.com/viant/datly/runtime/registry"
@@ -52,6 +53,16 @@ func legacyHeaderHandler(t *testing.T, mode string, policy *spec.ResponseCompres
 			return out, nil
 		case "plain":
 			return nil, cause
+		case "lookup-forbidden":
+			return nil, readerlookup.EmptyResult(true)
+		case "lookup-not-found":
+			return nil, readerlookup.EmptyResult(false)
+		case "explicit-forbidden":
+			return nil, &legacy.Error{Code: stdhttp.StatusForbidden, Message: "authored read denial", Err: cause}
+		case "explicit-not-found":
+			return nil, &legacy.Error{Code: stdhttp.StatusNotFound, Message: "authored missing record", Err: cause}
+		case "wrapped-legacy-denial":
+			return nil, fmt.Errorf("private wrapper: %w", &legacy.Error{Code: stdhttp.StatusForbidden, Message: "authored read denial", Err: cause})
 		case "typed":
 			out.Status.Status = "error"
 			return out, &modern.Error{Code: 409, Cause: cause, Payload: out}
@@ -178,6 +189,34 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 		}
 	}
 }
+func TestLegacyReaderDenialsKeepJSONContentType(t *testing.T) {
+	for _, tc := range []struct {
+		mode, contentType string
+		status            int
+	}{
+		{"lookup-forbidden", "application/json", stdhttp.StatusForbidden},
+		{"lookup-not-found", "application/json", stdhttp.StatusNotFound},
+		{"explicit-forbidden", "application/json", stdhttp.StatusForbidden},
+		{"explicit-not-found", "application/json", stdhttp.StatusNotFound},
+		{"wrapped-legacy-denial", "text/plain; charset=utf-8", stdhttp.StatusForbidden},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			h, calls := legacyHeaderHandler(t, tc.mode, nil, true)
+			req := httptest.NewRequest(stdhttp.MethodGet, "/records", nil)
+			req.Header.Set("Authorization", "fixture")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status || rec.Header().Get("Content-Type") != tc.contentType || calls.Load() != 1 {
+				t.Fatalf("reader denial status=%d content-type=%q handler-calls=%d", rec.Code, rec.Header().Get("Content-Type"), calls.Load())
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, `"status":"error"`) || !strings.Contains(body, `"rows":[]`) || strings.Contains(body, "PRIVATE") {
+				t.Fatal("reader denial lost its declared envelope or exposed diagnostics")
+			}
+		})
+	}
+}
+
 func TestLegacySynthesizedErrorDeclaredReaderData(t *testing.T) {
 	h, calls := legacyHeaderHandler(t, "binding", nil, true)
 	rec := httptest.NewRecorder()

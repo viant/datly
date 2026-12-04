@@ -15,6 +15,7 @@ import (
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/spec"
 	xexec "github.com/viant/xdatly/exec"
+	legacyresponse "github.com/viant/xdatly/handler/response"
 	xlogger "github.com/viant/xdatly/logger"
 	xresponse "github.com/viant/xdatly/response"
 )
@@ -261,6 +262,9 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 			return
 		}
 	}
+	if asyncRoute == nil && contract.NativePhysicalMissNullData(target.Route) {
+		ctx = readerlookup.WithHTTPRoot(ctx, target.Component, target.Route)
+	}
 	var actual any
 	var execErr error
 	if asyncRoute != nil {
@@ -294,7 +298,7 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 	} else if execCtx != nil && execCtx.StatusCode != 0 {
 		statusCode = execCtx.StatusCode
 	}
-	synthesizedLegacyEnvelope := false
+	legacyEnvelopeTextType := false
 	publicBody, hasPublicBody := xresponse.ErrorBody(execErr)
 	if hasPublicBody {
 		actual = publicBody
@@ -304,13 +308,13 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 	}
 	if execErr != nil && !hasPublicBody {
 		message := dexec.ErrorMessage(execErr, statusCode)
-		legacy, applicable, err := contract.HTTPErrorEnvelopeWithCause(message, statusCode, execErr)
+		legacy, applicable, err := contract.HTTPErrorEnvelopeForRoute(ctx, target.Route, message, statusCode, execErr)
 		if err != nil {
 			h.writeOutputError(ctx, writer, err)
 			return
 		}
 		if applicable {
-			synthesizedLegacyEnvelope = true
+			legacyEnvelopeTextType = !isJSONReaderDenial(req.Method, execErr, statusCode)
 			actual = legacy
 		} else if fallback, owned := readerlookup.Fallback(execErr, statusCode); owned {
 			actual = fallback
@@ -338,10 +342,25 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 		if hasPublicBody && h.writeTypedErrorOutput(ctx, writer, req, target, statusCode, actual, contract) {
 			return
 		}
-		h.writeHTTPErrorJSON(ctx, writer, req, statusCode, actual, contract, synthesizedLegacyEnvelope)
+		h.writeHTTPErrorJSON(ctx, writer, req, statusCode, actual, contract, legacyEnvelopeTextType)
 		return
 	}
 	h.writeEncoded(ctx, writer, req, statusCode, actual)
+}
+
+// Reader denials retain their JSON media type even when encoded using the
+// component's legacy status envelope. Other synthesized errors keep text/plain.
+func isJSONReaderDenial(method string, err error, statusCode int) bool {
+	if _, classified := readerlookup.Fallback(err, statusCode); classified {
+		return true
+	}
+	if (method != stdhttp.MethodGet && method != stdhttp.MethodHead) ||
+		(statusCode != stdhttp.StatusForbidden && statusCode != stdhttp.StatusNotFound) {
+		return false
+	}
+	// Match the direct public business error selected by the envelope encoder.
+	explicit, ok := err.(*legacyresponse.Error)
+	return ok && explicit != nil && explicit.Code == statusCode && explicit.Message != ""
 }
 
 func (h *Handler) canHandle(req *stdhttp.Request) bool {

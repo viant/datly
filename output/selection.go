@@ -73,6 +73,7 @@ func (p *Plan) presentationPlan(typ reflect.Type) (*Plan, error) {
 	plan.caseFormat, plan.timeLayout, plan.omitEmpty = p.caseFormat, p.timeLayout, p.omitEmpty
 	plan.title = p.title
 	plan.nilSlicePolicy = p.nilSlicePolicy
+	plan.physicalIdentityMissNullDataPath = p.physicalIdentityMissNullDataPath
 
 	return plan, nil
 }

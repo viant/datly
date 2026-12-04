@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/viant/datly/spec"
+	"github.com/viant/x/shape"
 	legacy "github.com/viant/xdatly/handler/response"
 	modern "github.com/viant/xdatly/response"
 )
@@ -292,5 +293,76 @@ func TestLegacyDeclaredErrorDataExistingMetadataAuthority(t *testing.T) {
 	value, _, _ := p.ErrorEnvelope("public")
 	if reflect.ValueOf(value).FieldByName("Rows").IsNil() {
 		t.Fatal("builtin exact type lost")
+	}
+}
+
+func TestPhysicalIdentityMissRequiresPublicRouteAndVisibleNullData(t *testing.T) {
+	type shown struct {
+		legacy.Status
+		Data []*errorDataRow `json:"data"`
+	}
+	type omitted struct {
+		legacy.Status
+		Data []*errorDataRow `json:"data,omitempty"`
+	}
+	type hidden struct {
+		legacy.Status
+		Data []*errorDataRow `json:"-"`
+	}
+	for _, tc := range []struct {
+		name, path, method string
+		typ                reflect.Type
+		exclude            []string
+		internal           bool
+		wantErr            bool
+	}{
+		{"valid", "/records/{id}", "GET", reflect.TypeFor[shown](), nil, false, false},
+		{"unmatched", "/missing", "GET", reflect.TypeFor[shown](), nil, false, true},
+		{"wrong method", "/records/{id}", "POST", reflect.TypeFor[shown](), nil, false, true},
+		{"internal route", "/records/{id}", "GET", reflect.TypeFor[shown](), nil, true, true},
+		{"tag omitempty", "/records/{id}", "GET", reflect.TypeFor[omitted](), nil, false, true},
+		{"tag hidden", "/records/{id}", "GET", reflect.TypeFor[hidden](), nil, false, true},
+		{"output exclusion", "/records/{id}", "GET", reflect.TypeFor[shown](), []string{"Data"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := errorDataComponent("Data", "")
+			c.Routes = []*spec.Route{{Method: tc.method, Path: "/records/{id}", Internal: tc.internal}}
+			c.Settings.Output = &spec.OutputSettings{NilSlicePolicy: "null", PhysicalIdentityMissNullDataPath: tc.path, Exclude: tc.exclude}
+			plan, err := (Compiler{}).Compile(CompileInput{Component: c, Type: tc.typ, DataField: "Data"})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("invalid opt-in compiled")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !plan.NativePhysicalMissNullData(spec.RouteRef{Method: "GET", Path: "/records/{id}"}) {
+				t.Fatal("valid route opt-in missing")
+			}
+			walker, err := shape.CompileRewrite(tc.typ)
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata, err := walker.RewriteRepresentation(func(path string, _ reflect.Type, field *shape.FieldMetadata) (*shape.FieldMetadata, error) {
+				if path != "" || field.Name != "Data" {
+					return nil, nil
+				}
+				changed := *field
+				changed.Tag = `json:"-"`
+				return &changed, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			effective, err := plan.WithRepresentation(metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if effective.NativePhysicalMissNullData(spec.RouteRef{Method: "GET", Path: "/records/{id}"}) {
+				t.Fatal("effective JSON has no visible null data member")
+			}
+		})
 	}
 }

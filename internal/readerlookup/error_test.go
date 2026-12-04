@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/viant/datly/spec"
+
 	"github.com/stretchr/testify/require"
 	"github.com/viant/xdatly/response"
 )
@@ -44,5 +46,39 @@ func TestClassificationFallbackAuthority(t *testing.T) {
 		}
 		_, ok = Fallback(err, 500)
 		require.False(t, ok)
+	}
+}
+
+func TestHTTPPhysicalMissProvenance(t *testing.T) {
+	route := spec.RouteRef{Method: "GET", Path: "/root/{id}"}
+	component := spec.Key{Name: "Root"}
+	request := WithHTTPRoot(t.Context(), component, route)
+	root := WithRoute(EnterComponent(request, component, route, true), route)
+	own := PhysicalMiss(root, component)
+	nested := WithRoute(EnterComponent(root, component, route, false), route)
+	other := WithRoute(EnterComponent(request, spec.Key{Name: "Other"}, route, true), route)
+	wrongRoute := WithRoute(root, spec.RouteRef{Method: "GET", Path: "/other/{id}"})
+	for _, tc := range []struct {
+		name   string
+		cause  error
+		status int
+		want   bool
+	}{
+		{"root", own, 404, true},
+		{"repeated root", errors.Join(own, own), 404, true},
+		{"second cause", errors.Join(own, errors.New("second")), 404, false},
+		{"nested", PhysicalMiss(nested, component), 404, false},
+		{"wrong reader source", PhysicalMiss(root, spec.Key{Name: "Child"}), 404, false},
+		{"wrong component", PhysicalMiss(other, component), 404, false},
+		{"wrong route", PhysicalMiss(wrongRoute, component), 404, false},
+		{"other request", PhysicalMiss(WithRoute(EnterComponent(WithHTTPRoot(t.Context(), component, route), component, route, true), route), component), 404, false},
+		{"ordinary filter", EmptyResult(false), 404, false},
+		{"denied", EmptyResult(true), 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsHTTPPhysicalMiss(request, tc.cause, tc.status); got != tc.want {
+				t.Fatalf("got %t, wanted %t", got, tc.want)
+			}
+		})
 	}
 }
