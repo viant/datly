@@ -7,14 +7,20 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viant/datly/bootstrap/cacheconfig"
+	"github.com/viant/datly/data"
+	"github.com/viant/datly/exec"
 	"github.com/viant/datly/internal/testharness/sqlite"
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
 	"github.com/viant/datly/sql/reader"
 	"github.com/viant/datly/sql/reader/compiler"
+	"github.com/viant/sqlx/io/read/cache"
+	"github.com/viant/sqlx/testutil/sqlfault"
 	xh "github.com/viant/xdatly/handler"
 )
 
@@ -120,4 +126,65 @@ func TestConsumeRowsAdmissionSQLite(t *testing.T) {
 			require.ErrorContains(t, err, tc.expected)
 		})
 	}
+}
+
+func TestConsumeRowsBypassesCacheOnlyWhenRequested(t *testing.T) {
+	db := sqlite.New(t)
+	ctx := t.Context()
+	require.NoError(t, db.ExecStatements(ctx, "CREATE TABLE records(id INTEGER,label TEXT)", "INSERT INTO records VALUES(1,'old')"))
+	var queries atomic.Int32
+	trackedDB := db.FaultDB(t, func(_ context.Context, call sqlfault.Call) error {
+		if call.Phase == "query" {
+			queries.Add(1)
+		}
+		return nil
+	})
+	settings := &spec.CacheSettings{Enabled: true, Location: t.TempDir(), TTL: "1m"}
+	component := &spec.Component{RootView: &spec.View{
+		Name: "records", Source: &spec.ViewSource{SQL: "SELECT id,label FROM records ORDER BY id"},
+	}}
+	in, out := reflect.TypeFor[struct{}](), reflect.TypeFor[consumedOutput]()
+	plan, err := compiler.Compile(compiler.Input{Component: component, InputType: in, OutputType: out, DirectViewField: "Rows"})
+	require.NoError(t, err)
+	native, err := (cacheconfig.Config{Identity: "row-stream", Settings: settings}).New()
+	require.NoError(t, err)
+	view := plan.Root.View
+	view.Cache = &data.Cache{}
+	execution, err := reader.NewExecution(reader.Config{Component: component, InputType: in, OutputType: out, Plan: plan,
+		SQL: &dsql.SQLComponent{DB: trackedDB}, ReadCaches: map[*data.View]cache.Cache{view: native}})
+	require.NoError(t, err)
+	ordinary, err := execution.Read(ctx, &struct{}{}, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, ordinary.(*consumedOutput).Rows, 1)
+	require.Equal(t, "OLD", *ordinary.(*consumedOutput).Rows[0].Label)
+	before := queries.Load()
+	require.Positive(t, before)
+	require.NoError(t, db.ExecStatements(ctx, "UPDATE records SET label='current'"))
+	var streamed []string
+	consume := xh.ConsumeRows(func(_ context.Context, row *consumedRow) error {
+		streamed = append(streamed, *row.Label)
+		return nil
+	})
+	for _, options := range []exec.ReaderOptions{
+		{},
+		{BypassCacheForStream: true, CacheOnly: true},
+		{BypassCacheForStream: true, RefreshCache: true},
+		{BypassCacheForStream: true, IndexCoverage: &cache.IndexCoverage{}},
+	} {
+		_, err = execution.ReadRows(options.Context(ctx), &struct{}{}, nil, nil, consume)
+		require.ErrorContains(t, err, "requires a flat, unpartitioned, uncached reader")
+	}
+	require.Empty(t, streamed)
+	require.Equal(t, before, queries.Load())
+	bypass := exec.ReaderOptions{BypassCacheForStream: true}.Context(ctx)
+	result, err := execution.ReadRows(bypass, &struct{}{}, nil, nil, consume)
+	require.NoError(t, err)
+	require.Empty(t, result.(*consumedOutput).Rows)
+	require.Equal(t, []string{"CURRENT"}, streamed)
+	require.Equal(t, before+1, queries.Load())
+	ordinary, err = execution.Read(bypass, &struct{}{}, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, ordinary.(*consumedOutput).Rows, 1)
+	require.Equal(t, "OLD", *ordinary.(*consumedOutput).Rows[0].Label)
+	require.Equal(t, before+1, queries.Load())
 }

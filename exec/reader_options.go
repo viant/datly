@@ -23,6 +23,9 @@ type ReaderOptions struct {
 	RefreshCache bool
 	CacheOnly    bool
 	QueryScope   *sqlxread.QueryScope
+	// BypassCacheForStream lets a trusted row consumer stream a cache-configured
+	// flat reader directly from its data source for this invocation.
+	BypassCacheForStream bool `json:"-"`
 	// IndexCoverage requests independent scalar-key results on this component's
 	// unpartitioned, cache-only root read. It is local to this invocation.
 	IndexCoverage *cache.IndexCoverage `json:"-"`

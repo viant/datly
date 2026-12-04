@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	dexec "github.com/viant/datly/exec"
 	dsql "github.com/viant/datly/sql"
 	"github.com/viant/sqlx"
 	sqlxread "github.com/viant/sqlx/io/read"
@@ -22,13 +23,19 @@ func (e *Execution) ReadRows(ctx context.Context, input any, binder xh.Binder, r
 	session.Parameters = resolver
 	session.applyReadOptions(ctx)
 	session.consumer = consumer
-	if err := session.validateConsumer(); err != nil {
+	options := dexec.ReaderOptionsFromContext(ctx)
+	if err := session.validateConsumer(options); err != nil {
 		return nil, err
+	}
+	if options.BypassCacheForStream {
+		// This session owns its reference to the prepared cache map. Detaching
+		// it skips lookup, publication and cache identity preparation.
+		session.ReadCaches = nil
 	}
 	return e.service.Read(ctx, session, input, binder)
 }
 
-func (s *Session) validateConsumer() error {
+func (s *Session) validateConsumer(options dexec.ReaderOptions) error {
 	if !s.consumer.Valid() {
 		return fmt.Errorf("row consumer callback is required")
 	}
@@ -36,7 +43,10 @@ func (s *Session) validateConsumer() error {
 	if root == nil || root.Collector == nil || root.View == nil || root.Collector.Schema.RowType() == nil {
 		return fmt.Errorf("row consumption requires a typed root")
 	}
-	if root.Partitioner != nil || len(root.Relations) > 0 || root.View.Spec.SelfReference != nil || root.View.Cache != nil || len(s.ReadCaches) > 0 || s.CacheOnly || s.RefreshCache || s.QueryScope != nil {
+	cached := root.View.Cache != nil || len(s.ReadCaches) > 0
+	if root.Partitioner != nil || len(root.Relations) > 0 || root.View.Spec.SelfReference != nil ||
+		cached && !options.BypassCacheForStream || s.CacheOnly || s.RefreshCache || s.QueryScope != nil ||
+		options.BypassCacheForStream && options.IndexCoverage != nil {
 		return fmt.Errorf("row consumption requires a flat, unpartitioned, uncached reader")
 	}
 	if s.Artifact.DirectOutput && s.OutputType.Kind() != reflect.Slice {
