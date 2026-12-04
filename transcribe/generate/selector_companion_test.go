@@ -12,6 +12,7 @@ func TestGeneratedSelectorCompanionKeepsBusinessInputAndRegenerates(t *testing.T
 	component := &spec.Component{Name: "Agency", Routes: []*spec.Route{{Method: "GET", Path: "/agency"}, {Method: "GET", Path: "/agency/{id}"}}, Parameters: []*spec.Parameter{
 		{Name: "Name", TypeExpr: "string", Source: spec.BindSource{Kind: "query", Name: "name"}},
 		{Name: "Page", TypeExpr: "int", Source: spec.BindSource{Kind: "query", Name: "page"}, QuerySelector: &spec.QuerySelectorBinding{View: "agency", Property: spec.SelectorPropertyPage}},
+		{Name: "OfficeLimit", TypeExpr: "int", Source: spec.BindSource{Kind: "query", Name: "officeLimit"}, QuerySelector: &spec.QuerySelectorBinding{View: "offices", Property: spec.SelectorPropertyLimit, MCPOnly: true}},
 		{Name: "Id", TypeExpr: "int", Source: spec.BindSource{Kind: "path", Name: "id"}},
 	}}
 	for _, entry := range []struct {
@@ -24,7 +25,7 @@ func TestGeneratedSelectorCompanionKeepsBusinessInputAndRegenerates(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Input.Fields) != 2 || len(plan.QuerySelectors) != 5 {
+	if len(plan.Input.Fields) != 2 || len(plan.QuerySelectors) != 6 {
 		t.Fatalf("public=%v side=%v", plan.Input.Fields, plan.QuerySelectors)
 	}
 	dir := t.TempDir()
@@ -43,7 +44,7 @@ func TestGeneratedSelectorCompanionKeepsBusinessInputAndRegenerates(t *testing.T
 		t.Fatal("side Page leaked into public API")
 	}
 	holder := strings.Join(strings.Fields(before[plan.RouterDest]), " ")
-	for _, want := range []string{"DatlyQuerySelectors()", "Page int", "Sort []string", "OrderBy,kind=query,in=sort", "Contract1", "Contract2"} {
+	for _, want := range []string{"DatlyQuerySelectors()", "Page int", "Sort []string", "OrderBy,kind=query,in=sort", `querySelector:"view=offices,property=limit,transport=mcp"`, "Contract1", "Contract2"} {
 		if !strings.Contains(holder, want) {
 			t.Fatalf("missing %q in %s", want, holder)
 		}

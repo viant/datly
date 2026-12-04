@@ -20,6 +20,7 @@ const (
 type QuerySelectorBinding struct {
 	View     string           `json:"view"`
 	Property SelectorProperty `json:"property"`
+	MCPOnly  bool             `json:"mcpOnly,omitempty"`
 }
 
 func SelectorPropertyForParam(name string) (SelectorProperty, bool) {

@@ -62,17 +62,22 @@ func NewInputCatalog(entries []*RegisteredComponent) (*InputCatalog, error) {
 // dependencies, the selected component's selectors and required child selectors.
 // Child requiredness remains authoritative for statically declared dependencies.
 func (c *InputCatalog) Fields(ref spec.RouteRef) ([]InputField, error) {
-	return c.fields(ref, nil)
+	return c.fields(ref, nil, false)
 }
 
 // FieldsFor selects an exact component contract even when other MCP components
 // have the same HTTP route. Route-only dependencies must still be unambiguous.
 func (c *InputCatalog) FieldsFor(component spec.Key, ref spec.RouteRef) ([]InputField, error) {
-	return c.fields(ref, &component)
+	return c.fields(ref, &component, false)
 }
 
-func (c *InputCatalog) fields(ref spec.RouteRef, component *spec.Key) ([]InputField, error) {
-	projection := inputProjection{root: ref, catalog: c, active: map[string]bool{}, visited: map[string]bool{}, locations: map[string]int{}}
+// MCPFieldsFor includes selectors admitted only through MCP.
+func (c *InputCatalog) MCPFieldsFor(component spec.Key, ref spec.RouteRef) ([]InputField, error) {
+	return c.fields(ref, &component, true)
+}
+
+func (c *InputCatalog) fields(ref spec.RouteRef, component *spec.Key, mcp bool) ([]InputField, error) {
+	projection := inputProjection{root: ref, catalog: c, active: map[string]bool{}, visited: map[string]bool{}, locations: map[string]int{}, mcp: mcp}
 	if err := projection.visit(ref, component, true); err != nil {
 		return nil, err
 	}
@@ -92,6 +97,7 @@ type inputProjection struct {
 	locations       map[string]int
 	fields          []InputField
 	scoped          bool
+	mcp             bool
 }
 
 func (p *inputProjection) visit(ref spec.RouteRef, component *spec.Key, selectedRoot bool) error {
@@ -110,7 +116,7 @@ func (p *inputProjection) visit(ref spec.RouteRef, component *spec.Key, selected
 	p.active[identity] = true
 	defer delete(p.active, identity)
 	fields := entry.Fields()
-	for _, selector := range entry.selectorFields() {
+	for _, selector := range entry.selectorFields(p.mcp) {
 		// Optional side controls belong to the selected component, while a
 		// required child binding remains an obligation of its public parent.
 		if selectedRoot || transportRequired(selector) {

@@ -29,3 +29,22 @@ type Component struct {
 func (Component) DatlyQuerySelectors() selectors { panic("metadata method must not be invoked") }
 
 var Linked = new(Component)
+
+type mcpOnlySelectors struct {
+	Page         int      `parameter:"Page,kind=query,in=page,required=false" querySelector:"view=rows,property=page"`
+	ChildPage    int      `parameter:"ChildPage,kind=query,in=childPage,required=false" querySelector:"view=children,property=page,transport=mcp"`
+	ChildLimit   int      `parameter:"ChildLimit,kind=query,in=childLimit,required=false" querySelector:"view=children,property=limit,transport=mcp"`
+	ChildOffset  int      `parameter:"ChildOffset,kind=query,in=childOffset,required=false" querySelector:"view=children,property=offset,transport=mcp"`
+	ChildFields  []string `parameter:"ChildFields,kind=query,in=childFields,required=false" querySelector:"view=children,property=fields,transport=mcp"`
+	ChildOrderBy []string `parameter:"ChildOrderBy,kind=query,in=childSort,required=false" querySelector:"view=children,property=orderBy,transport=mcp"`
+}
+
+type MCPOnlyComponent struct {
+	Contract xdatly.Component[Input, Output] `component:"ReadMCPOnlyChild,path=/mcp-only-child,method=GET" ignoreEmptyQueryParameters:"false"`
+}
+
+func (MCPOnlyComponent) DatlyQuerySelectors() mcpOnlySelectors {
+	panic("metadata method must not be invoked")
+}
+
+var MCPOnlyLinked = new(MCPOnlyComponent)

@@ -214,6 +214,14 @@ func (c *Compiler) selectCompanion() error {
 		return c.selectionErr
 	}
 	c.publicComponent = c.input.Component
+	if c.input.Component != nil {
+		for _, parameter := range spec.EffectiveParameters(c.input.Component.Parameters) {
+			if parameter != nil && parameter.QuerySelector != nil && parameter.QuerySelector.MCPOnly && !c.selection.Contains(parameter) {
+				c.selectionErr = fmt.Errorf("MCP-only selector %s requires native reader companion storage", parameter.Name)
+				return c.selectionErr
+			}
+		}
+	}
 	if c.selection != nil {
 		component := *c.input.Component
 		component.Parameters = nil

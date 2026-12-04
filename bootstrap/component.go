@@ -872,7 +872,7 @@ func (r *packageComponentResolver) param(role contractRole, field xshape.Field, 
 		if !ok {
 			return nil, fmt.Errorf("resolve package %s %s: query selector is not supported for parameter %q", role.label(), field.Name, name)
 		}
-		param.QuerySelector = &spec.QuerySelectorBinding{View: metadata.QuerySelector.View, Property: property}
+		param.QuerySelector = &spec.QuerySelectorBinding{View: metadata.QuerySelector.View, Property: property, MCPOnly: metadata.QuerySelector.MCPOnly}
 	}
 	param.FormatSelector = metadata.FormatSelector
 	return param, nil

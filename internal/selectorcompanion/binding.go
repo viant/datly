@@ -116,7 +116,7 @@ func selectCanonical(component *spec.Component, contract *Contract) (*Selection,
 		if name == "" {
 			name = f.Name
 		}
-		expected := spec.Parameter{Name: name, Source: spec.BindSource{Kind: b.Location.Kind, Name: b.Location.In}, TypeExpr: typ, QueryListCSV: m.QueryListCSV, Required: b.Required, Cacheable: b.Cacheable, Cardinality: b.Cardinality, ErrorStatusCode: b.ErrorCode, ErrorMessage: b.ErrorMessage, QuerySelector: &spec.QuerySelectorBinding{View: m.QuerySelector.View, Property: m.QuerySelector.Property}}
+		expected := spec.Parameter{Name: name, Source: spec.BindSource{Kind: b.Location.Kind, Name: b.Location.In}, TypeExpr: typ, QueryListCSV: m.QueryListCSV, Required: b.Required, Cacheable: b.Cacheable, Cardinality: b.Cardinality, ErrorStatusCode: b.ErrorCode, ErrorMessage: b.ErrorMessage, QuerySelector: &spec.QuerySelectorBinding{View: m.QuerySelector.View, Property: m.QuerySelector.Property, MCPOnly: m.QuerySelector.MCPOnly}}
 		if b.DefaultValue != nil {
 			value := fmt.Sprint(b.DefaultValue)
 			expected.Value = &value
@@ -165,6 +165,7 @@ type BindingPlan struct {
 	owner              *BindingPlan
 	transportOnly      bool
 	rootAliases        []rootAliasPlan
+	nonMCPPlans        map[*bindly.Plan]*bindly.Plan
 }
 
 func NewBindingPlan(component *spec.Component, selected *Selection, input reflect.Type, publicPlan, companionPlan *bindly.Plan, public, selectors []bindly.BindingSpec) (*BindingPlan, error) {
@@ -214,6 +215,12 @@ func NewBindingPlan(component *spec.Component, selected *Selection, input reflec
 		}
 	}
 	result := &BindingPlan{transportOnly: selected.transportOnly, association: selected.Association, input: input, companion: selected.Type, publicPlan: publicPlan, companionPlan: companionPlan, public: append([]bindly.BindingSpec(nil), public...), selectors: append([]bindly.BindingSpec(nil), selectors...)}
+	for _, binding := range selectors {
+		parameter := binding.Extension.(*spec.Parameter)
+		if parameter.QuerySelector.MCPOnly && (result.transportOnly || component.RootView == nil || rootSelectorTarget(component, parameter.QuerySelector.View) || binding.DefaultValue != nil || binding.Required != nil && *binding.Required) {
+			return nil, fmt.Errorf("MCP-only selector %s requires an optional default-free child reader binding", parameter.Name)
+		}
+	}
 	if result.transportOnly {
 		return result, nil
 	}
@@ -258,6 +265,9 @@ func NewBindingPlan(component *spec.Component, selected *Selection, input reflec
 			if err != nil {
 				return nil, err
 			}
+			if err = result.compileNonMCP(injector, result.deferredPlan, executable); err != nil {
+				return nil, err
+			}
 		}
 	}
 	ordinary := make([]bindly.BindingSpec, 0)
@@ -277,6 +287,9 @@ func NewBindingPlan(component *spec.Component, selected *Selection, input reflec
 		if err != nil {
 			return nil, err
 		}
+		if err = result.compileNonMCP(injector, result.pagePlan, ordinary); err != nil {
+			return nil, err
+		}
 	}
 	injector, err := bindly.NewInjector()
 	if err != nil {
@@ -292,11 +305,42 @@ func NewBindingPlan(component *spec.Component, selected *Selection, input reflec
 	if err != nil {
 		return nil, err
 	}
+	if err = result.compileNonMCP(injector, companionPlan, selectors); err != nil {
+		return nil, err
+	}
 	if err = result.compileRootAliases(component, injector); err != nil {
 		return nil, err
 	}
 	return result, nil
 
+}
+
+// compileNonMCP prepares a native plan without the restricted inputs.
+// A legacy declaration compiles no additional plan.
+func (p *BindingPlan) compileNonMCP(injector *bindly.Injector, plan *bindly.Plan, bindings []bindly.BindingSpec) error {
+	var allowed []bindly.BindingSpec
+	for i, binding := range bindings {
+		if binding.Extension.(*spec.Parameter).QuerySelector.MCPOnly {
+			if allowed == nil {
+				allowed = make([]bindly.BindingSpec, 0, len(bindings)-1)
+				allowed = append(allowed, bindings[:i]...)
+			}
+		} else if allowed != nil {
+			allowed = append(allowed, binding)
+		}
+	}
+	if allowed == nil {
+		return nil
+	}
+	compiled, err := injector.CompilePlan(p.companion, allowed...)
+	if err != nil {
+		return err
+	}
+	if p.nonMCPPlans == nil {
+		p.nonMCPPlans = map[*bindly.Plan]*bindly.Plan{}
+	}
+	p.nonMCPPlans[plan] = compiled
+	return nil
 }
 
 func (p *BindingPlan) ValidateProviders(providers []locator.Provider, resolvedPaths ...string) error {
@@ -395,6 +439,11 @@ func (p *BindingPlan) Bind(ctx context.Context, scope *bindly.Injector, input an
 	}
 	if p.deferredPlan != nil {
 		plan = p.deferredPlan
+	}
+	if nonMCP := p.nonMCPPlans[plan]; nonMCP != nil {
+		if _, mcp := xmcp.LookupContext(ctx); !mcp {
+			plan = nonMCP
+		}
 	}
 	if err := scope.Bind(ctx, target, bindly.WithPlan(plan), bindly.WithSource(input)); err != nil {
 		return nil, err
@@ -563,6 +612,11 @@ func (p *BindingPlan) CarryPage(binder xhandler.Binder, input, value any, provid
 func (p *BindingPlan) ResolvePageParameter(ctx context.Context, binder xhandler.Binder, input any, parameter *spec.Parameter) (int, error) {
 	if _, err := p.Value(binder, input); err != nil {
 		return 0, err
+	}
+	if parameter != nil && parameter.QuerySelector != nil && parameter.QuerySelector.MCPOnly {
+		if _, mcp := xmcp.LookupContext(ctx); !mcp {
+			return 0, nil
+		}
 	}
 	source := binder.(*carrier).pages[parameter]
 	if source == nil {

@@ -226,11 +226,11 @@ func (p *declarationOptionParser) parse() (declarationOptions, error) {
 				return declarationOptions{}, p.fail(cursor, "parameter %s has duplicate %s options", p.paramName, name)
 			}
 			p.seen[key] = true
-			if len(args) < 1 || len(args) > 2 {
-				return declarationOptions{}, p.fail(cursor, "parameter %s QuerySelector requires exactly one view name and an optional property", p.paramName)
+			if len(args) < 1 || len(args) > 3 {
+				return declarationOptions{}, p.fail(cursor, "parameter %s QuerySelector requires exactly one view name, an optional property, and an optional transport", p.paramName)
 			}
 			propertyName := p.paramName
-			if len(args) == 2 {
+			if len(args) >= 2 {
 				propertyName = trimQuote(args[1])
 			}
 			property, supported := spec.SelectorPropertyForParam(propertyName)
@@ -241,7 +241,10 @@ func (p *declarationOptionParser) parse() (declarationOptions, error) {
 			if viewName == "" {
 				return declarationOptions{}, p.fail(cursor, "parameter %s QuerySelector requires a view name", p.paramName)
 			}
-			p.result.querySelector = &spec.QuerySelectorBinding{View: viewName, Property: property}
+			if len(args) == 3 && trimQuote(args[2]) != "mcp" {
+				return declarationOptions{}, p.fail(cursor, "parameter %s QuerySelector supports only mcp as an explicit transport", p.paramName)
+			}
+			p.result.querySelector = &spec.QuerySelectorBinding{View: viewName, Property: property, MCPOnly: len(args) == 3}
 			if p.result.cacheable == nil {
 				cacheable := false
 				p.result.cacheable = &cacheable

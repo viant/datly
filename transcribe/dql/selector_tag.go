@@ -25,7 +25,7 @@ func applySelectorTag(param *spec.Parameter) error {
 		}
 		selector.Property = property
 	}
-	binding := &spec.QuerySelectorBinding{View: selector.View, Property: selector.Property}
+	binding := &spec.QuerySelectorBinding{View: selector.View, Property: selector.Property, MCPOnly: selector.MCPOnly}
 	if param.QuerySelector != nil && *param.QuerySelector != *binding {
 		return fmt.Errorf("query selector tag conflicts with declared selector")
 	}

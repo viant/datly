@@ -207,7 +207,7 @@ func (c *serviceCompiler) compileRoute(result *compiledPlans, toolCompiler *tool
 		}
 		switch exposure.Kind {
 		case spec.MCPExposureTool:
-			fields, err := result.inputs.FieldsFor(registered.Component.Key, ref)
+			fields, err := result.inputs.MCPFieldsFor(registered.Component.Key, ref)
 			if err != nil {
 				return err
 			}

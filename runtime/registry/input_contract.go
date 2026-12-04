@@ -611,14 +611,14 @@ func (c *RouteInputContract) SelectorPlan() *selectorcompanion.BindingPlan {
 
 // selectorFields projects existing typed side metadata for protocol discovery;
 // it never places selectors in the canonical business Input or its Bindly plan.
-func (c *RouteInputContract) selectorFields() []InputField {
+func (c *RouteInputContract) selectorFields(mcp bool) []InputField {
 	if c == nil || c.selectors == nil {
 		return nil
 	}
 	var result []InputField
 	for _, binding := range c.selectors.Bindings() {
 		parameter, ok := binding.Extension.(*spec.Parameter)
-		if !ok {
+		if !ok || !mcp && parameter.QuerySelector.MCPOnly {
 			continue
 		}
 		field, ok := c.selectors.Field(parameter)

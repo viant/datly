@@ -385,7 +385,7 @@ Write the canonical option names shown here. Do not infer input, field, column o
 | WithDescription(text), Description(text) | 1 | generated HTTP/MCP parameter description |
 | WithExample(value), Example(value) | 1 | illustrative documentation/test value; not a runtime default |
 | Cacheable(bool) | 1 | input cache policy |
-| QuerySelector(view[, property]) | 1–2 | selector binding; optional property overrides declaration-name inference |
+| QuerySelector(view[, property[, 'mcp']]) | 1–3 | selector binding; optional property overrides declaration-name inference. The `mcp` transport applies only to optional default-free child reader selectors. HTTP documentation and binding omit these inputs. |
 | WithPredicate(...), Predicate(...) | 1+ | optional leading group number, name, args; repeatable |
 | ApplyWhenAbsentPredicate(...) | 1+ | predicate active when absent |
 | WithAuthPredicate(...) | 1+ | same arguments as WithPredicate; marks this occurrence auth=true |

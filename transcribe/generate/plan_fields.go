@@ -430,7 +430,7 @@ func canonicalFieldMetadata(param *spec.Parameter) ([]structTagValue, error) {
 		}
 	}
 	if param.QuerySelector != nil {
-		value, err := (dtag.QuerySelector{View: param.QuerySelector.View, Property: param.QuerySelector.Property}).Value()
+		value, err := (dtag.QuerySelector{View: param.QuerySelector.View, Property: param.QuerySelector.Property, MCPOnly: param.QuerySelector.MCPOnly}).Value()
 		if err != nil {
 			return nil, err
 		}

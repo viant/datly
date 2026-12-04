@@ -14,6 +14,7 @@ const QuerySelectorName = "querySelector"
 type QuerySelector struct {
 	View     string
 	Property spec.SelectorProperty
+	MCPOnly  bool
 }
 
 // Value formats query-selector metadata using ParseQuerySelector's grammar.
@@ -29,6 +30,9 @@ func (q QuerySelector) Value() (string, error) {
 			return "", fmt.Errorf("unsupported query selector property %q", q.Property)
 		}
 		result += ",property=" + string(property)
+	}
+	if q.MCPOnly {
+		result += ",transport=mcp"
 	}
 	return result, nil
 }
@@ -71,6 +75,11 @@ func ParseQuerySelector(value string) (*QuerySelector, error) {
 				return fmt.Errorf("unsupported query selector property %q", decoded)
 			}
 			result.Property = property
+		case "transport":
+			if decoded != "mcp" {
+				return fmt.Errorf("unsupported query selector transport %q", decoded)
+			}
+			result.MCPOnly = true
 		default:
 			return fmt.Errorf("unsupported query selector option %q", key)
 		}

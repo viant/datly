@@ -42,7 +42,7 @@ func (c *serviceCompiler) compilePathVariants(plans *compiledPlans, compiler *to
 				if !ok {
 					return fmt.Errorf("MCP path variant %s has no input contract", ref.String())
 				}
-				fields, err := plans.inputs.FieldsFor(entry.Component.Key, ref)
+				fields, err := plans.inputs.MCPFieldsFor(entry.Component.Key, ref)
 				if err != nil {
 					return err
 				}
