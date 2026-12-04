@@ -109,6 +109,25 @@ Configured `CacheWarmupSettings` additionally exposes `Name`, `Priority`,
 `Connector`, `CaseRefs` and `Cases`. Per-case field names and excluded defaults
 belong to the typed settings; do not invent DQL options for every Go field.
 
+When source SQL uses the native field selection to choose its fact table or joins, warm each required selection separately. `FieldNames` selects columns to store. Supply the logical selection through the reader's typed `kind=selectors` input. For example, a typed cache policy can set the following cases for a reader with a `Selection state.Selectors` input and a `facts` view. Each JSON string is one case value.
+
+```json
+{
+  "cases": [{
+    "set": [{
+      "name": "Selection",
+      "excludeDefault": true,
+      "values": [
+        "[{\"Name\":\"facts\",\"Fields\":[\"campaign_id\",\"clicks\"]}]",
+        "[{\"Name\":\"facts\",\"Fields\":[\"campaign_id\",\"clicks\",\"data_spend\"]}]"
+      ]
+    }]
+  }]
+}
+```
+
+Use the same selector column names and ordering as the ordinary request. Preparation and fill bind the native selector for each case. Exact cache replay then uses the resulting query and arguments. A projection that changes row membership needs its own matching query.
+
 A cache may declare several warmups: the singular `Warmup` plus an ordered
 plural `Warmups` list, with named reusable case sets in `SharedCases`. The
 singular contract is unchanged and executes first; plural entries follow in

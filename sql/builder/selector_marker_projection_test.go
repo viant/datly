@@ -204,3 +204,15 @@ func TestMarkerProjectionGroupedSelectorArgumentOrder(t *testing.T) {
 	require.NoError(t, db.DB.QueryRowContext(ctx, query.SQL, query.Args...).Scan(&total))
 	require.Equal(t, 3, total)
 }
+
+func TestExactWarmupPreservesSQLWithoutRelationMarkers(t *testing.T) {
+	const source = "SELECT id FROM users WHERE tenant = 7\n    AND name = 'A  AND B'"
+	b := NewBuilder()
+	opts := []BuilderOption{WithBuilderView(markerProjectionView()), WithBuilderSQL(source)}
+	read, err := b.Build(t.Context(), opts...)
+	require.NoError(t, err)
+	fill, err := b.CacheSQL(t.Context(), opts...)
+	require.NoError(t, err)
+	require.Equal(t, read.SQL, fill.SQL, "exact cache metadata must match the ordinary read")
+	require.Contains(t, fill.SQL, "\n    AND name = 'A  AND B'")
+}
