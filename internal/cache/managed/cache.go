@@ -79,7 +79,8 @@ func (c *Cache) identity(sql string, generation Generation, scope Scope) string 
 // options resolves the unmodified native warmup identity before adding ownership.
 // Read execution SQL is unchanged. Warmup execution receives the same comment
 // as its identity so native completeness checks retain their original meaning.
-func (c *Cache) options(options []interface{}, generation Generation) ([]interface{}, error) {
+func (c *Cache) options(options []interface{}, generation Generation, readOnly bool) ([]interface{}, bool, error) {
+	var publicationOnly bool
 	result := append([]interface{}(nil), options...)
 	for i, option := range result {
 		matcher, ok := option.(*cache.ParmetrizedQuery)
@@ -87,15 +88,20 @@ func (c *Cache) options(options []interface{}, generation Generation) ([]interfa
 			continue
 		}
 		copy := *matcher
+		if !readOnly {
+			copy.Coverage = nil
+		} else if copy.PublicationOnly() {
+			publicationOnly = true
+		}
 		sql, args, _, err := copy.WarmupIdentity()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		copy.IdentitySQL = c.identity(sql, generation, Warmup)
 		copy.IdentityArgs = args
 		result[i] = &copy
 	}
-	return result, nil
+	return result, publicationOnly, nil
 }
 func (c *Cache) Get(ctx context.Context, sql string, args []interface{}, options ...interface{}) (*cache.Entry, error) {
 	refreshRequested := false
@@ -112,7 +118,7 @@ func (c *Cache) Get(ctx context.Context, sql string, args []interface{}, options
 	if err != nil {
 		return nil, err
 	}
-	warmOptions, err := c.options(options, generation)
+	warmOptions, _, err := c.options(options, generation, false)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +216,15 @@ func (c *Cache) Lookup(ctx context.Context, sql string, args []interface{}, opti
 	if err != nil {
 		return nil, err
 	}
-	warmOptions, err := c.options(options, generation)
+	warmOptions, publicationOnly, err := c.options(options, generation, true)
 	if err != nil {
 		return nil, err
 	}
 	if entry, err := c.probeWarmup(ctx, c.identity(sql, generation, Warmup), args, warmOptions); entry != nil || err != nil {
 		return entry, err
+	}
+	if publicationOnly {
+		return nil, nil
 	}
 	return lookup.Lookup(ctx, c.identity(sql, generation, Lazy), args, withoutMatchers(options)...)
 }
@@ -233,7 +242,7 @@ func (c *Cache) prepareWarmup(ctx context.Context, sql string, args []interface{
 	if !hasMatcher {
 		options = append(append([]interface{}(nil), options...), &cache.ParmetrizedQuery{SQL: sql, Args: args, IdentitySQL: sql, IdentityArgs: args})
 	}
-	options, err = c.options(options, generation)
+	options, _, err = c.options(options, generation, false)
 	if err != nil {
 		return "", nil, err
 	}

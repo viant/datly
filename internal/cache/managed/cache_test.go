@@ -329,3 +329,25 @@ func TestRefreshPreservesUnrelatedWarmupCase(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, "second", rows[0].Name)
 }
+
+func TestPublicationOnlyMissIgnoresLazyResult(t *testing.T) {
+	ctx := t.Context()
+	db := database(t)
+	c := service(t, t.TempDir(), "independent")
+	const sqlText = "SELECT id,name FROM items WHERE id = ?"
+	name, _ := query(t, db, c, nil, false, nil)
+	require.Equal(t, "before", name)
+	_, err := db.Exec("DROP TABLE items")
+	require.NoError(t, err)
+	matcher := &cache.ParmetrizedQuery{SQL: sqlText, IdentitySQL: "SELECT id,name FROM items", By: "id", In: []any{1}, Coverage: &cache.IndexCoverage{}}
+	entry, err := c.Lookup(ctx, sqlText, []any{1}, matcher)
+	require.NoError(t, err)
+	require.Nil(t, entry)
+	require.Empty(t, matcher.Coverage.Generation)
+	matcher.Coverage = nil
+	entry, err = c.Lookup(ctx, sqlText, []any{1}, matcher)
+	require.NoError(t, err)
+	require.NotNil(t, entry)
+	require.True(t, entry.Has())
+	require.NoError(t, entry.Close())
+}
