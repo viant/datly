@@ -116,6 +116,13 @@ Go callers. Internal dependencies and context inputs remain source-owned. Cube
 projection, ordering and pagination control the root view; other-view selectors
 and source criteria can still be forwarded.
 
+A Go adapter for a published fixed-grain report can call `report.ReadFixedSource`
+with the exact authored reader target and scoped providers. The same source
+invocation runs with the authored projection and can accept the native
+`exec.ReaderOptions` for cache-only reads and per-key publication coverage.
+The adapter can format the authorized result or choose its display columns after
+the read. The source reader still binds its declared authorization inputs.
+
 Selection JSON names come from normalized Go field identities: SQL
 `campaign_id` and linked `CampaignId` both expose `campaignId`. Reader JSON tags
 do not rename cube selections; `json:"-"` still excludes them. An input field

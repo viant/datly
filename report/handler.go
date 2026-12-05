@@ -59,11 +59,34 @@ func (h *Handler) Execute(ctx context.Context, invocation rhandler.Invocation) (
 	if err := admitSourceContract(ctx, invoker, h.plan.target, providers, fields); err != nil {
 		return nil, err
 	}
-	childContext := exec.CaptureChildOutputSelection(ctx)
-	result, err := invoker.InvokeComponent(childContext, exec.ComponentRequest{
+	return invokeSource(ctx, invoker, exec.ComponentRequest{
 		Target: h.plan.target, Providers: providers,
 		ReportOrdering: exec.NewReportOrdering(h.plan.target, h.plan.view, h.plan.orderingFields(fields)...),
 	})
+}
+
+// ReadFixedSource serves adapters whose source reader owns the complete result
+// grain. It keeps the reader's authored projection and binds its ordinary
+// inputs and authorization through the scoped invoker. The native reader and
+// SQLX own cache-only and per-key publication coverage.
+// Adapters with a legacy column contract can project the result after reading.
+func ReadFixedSource(ctx context.Context, invoker exec.ComponentInvoker, target exec.ComponentTarget, scope exec.ProviderScope, options *exec.ReaderOptions) (any, error) {
+	if invoker == nil {
+		return nil, fmt.Errorf("report component invoker is unavailable")
+	}
+	request := exec.ComponentRequest{Target: target, ReaderOptions: options}
+	if scope != nil {
+		request.Providers = scope.Providers()
+	}
+	return invokeSource(ctx, invoker, request)
+}
+
+func invokeSource(ctx context.Context, invoker exec.ComponentInvoker, request exec.ComponentRequest) (any, error) {
+	if request.ReportOrdering == nil {
+		return invoker.InvokeComponent(ctx, request)
+	}
+	childContext := exec.CaptureChildOutputSelection(ctx)
+	result, err := invoker.InvokeComponent(childContext, request)
 	if err == nil {
 		exec.PublishOutputSelection(ctx, result, exec.SelectedOutputFields(childContext, result))
 	}
