@@ -151,7 +151,6 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 					contentType := "application/json"
 					if mode == "binding" {
 						status = 401
-						contentType = "text/plain; charset=utf-8"
 					}
 					if mode == "plain" {
 						status = 500

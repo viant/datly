@@ -313,7 +313,9 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 			return
 		}
 		if applicable {
-			legacyEnvelopeTextType = statusCode != stdhttp.StatusForbidden && statusCode != stdhttp.StatusNotFound
+			legacyEnvelopeTextType = statusCode != stdhttp.StatusUnauthorized &&
+				statusCode != stdhttp.StatusForbidden &&
+				statusCode != stdhttp.StatusNotFound
 			actual = legacy
 		} else if fallback, owned := readerlookup.Fallback(execErr, statusCode); owned {
 			actual = fallback
