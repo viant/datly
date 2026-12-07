@@ -3,6 +3,7 @@ package link
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/viant/datly/spec"
@@ -58,6 +59,7 @@ func (l *Loader) mergeParams(base, authored []*spec.Parameter) ([]*spec.Paramete
 		}
 		baseByIdentity[identity] = param
 	}
+	writerDQL := l.DQLAuthored && l.PackageComponent != nil && l.PackageComponent.Settings != nil && l.PackageComponent.Settings.Mutation != ""
 	authoredIdentities := map[string]bool{}
 	consumedBase := map[string]bool{}
 	for _, param := range authored {
@@ -87,7 +89,17 @@ func (l *Loader) mergeParams(base, authored []*spec.Parameter) ([]*spec.Paramete
 			}
 			consumedBase[matchedIdentity] = true
 		}
-		result = append(result, overlayParam(matched, param))
+		merged := overlayParam(matched, param)
+		if writerDQL && merged.Value != nil && param.Value == nil && !param.EmitOutput &&
+			param.Declaration == spec.DeclarationKindDefine && param.Source.Kind == "query" &&
+			(merged.Required == nil || !*merged.Required) {
+			// The declaration owns the default, including its removal on regeneration.
+			merged.Value = nil
+			if param.Tag == "" {
+				merged.Tag = withoutInheritedDefaultTag(merged.Tag)
+			}
+		}
+		result = append(result, merged)
 	}
 	for _, param := range base {
 		if param == nil {
@@ -102,6 +114,18 @@ func (l *Loader) mergeParams(base, authored []*spec.Parameter) ([]*spec.Paramete
 		}
 	}
 	return result, nil
+}
+
+// A Go input may encode the default in a separate value tag.
+func withoutInheritedDefaultTag(raw string) string {
+	if _, present := reflect.StructTag(raw).Lookup("value"); !present {
+		return raw
+	}
+	fieldTags := tags.NewTags(raw)
+	if index := fieldTags.Index("value"); index >= 0 {
+		return slices.Delete(fieldTags, index, index+1).Literal()
+	}
+	return raw
 }
 
 // Authored selector declarations own their transport key on regeneration.
