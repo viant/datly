@@ -297,7 +297,6 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 	} else if execCtx != nil && execCtx.StatusCode != 0 {
 		statusCode = execCtx.StatusCode
 	}
-	legacyEnvelopeTextType := false
 	publicBody, hasPublicBody := xresponse.ErrorBody(execErr)
 	if hasPublicBody {
 		actual = publicBody
@@ -313,9 +312,6 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 			return
 		}
 		if applicable {
-			legacyEnvelopeTextType = statusCode != stdhttp.StatusUnauthorized &&
-				statusCode != stdhttp.StatusForbidden &&
-				statusCode != stdhttp.StatusNotFound
 			actual = legacy
 		} else if fallback, owned := readerlookup.Fallback(execErr, statusCode); owned {
 			actual = fallback
@@ -343,7 +339,7 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 		if hasPublicBody && h.writeTypedErrorOutput(ctx, writer, req, target, statusCode, actual, contract) {
 			return
 		}
-		h.writeHTTPErrorJSON(ctx, writer, req, statusCode, actual, contract, legacyEnvelopeTextType)
+		h.writeHTTPJSON(ctx, writer, req, statusCode, actual, contract)
 		return
 	}
 	h.writeEncoded(ctx, writer, req, statusCode, actual)
