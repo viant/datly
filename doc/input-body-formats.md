@@ -51,9 +51,13 @@ The existing DQL tag declaration retains this input policy:
 
 Both `[1,2]` and `{"ids":[1,2]}` bind the same slice. Bare null remains
 supplied null; an absent body remains absent. An object must contain a nonnull
-`ids` member and rejects unknown members. Empty arrays stay nonnil and are
-accepted by an optional binding; required bindings reject both empty forms.
-`null=omit` affects bare null only, never an invalid wrapped null.
+`ids` member and rejects unknown members by default. An explicitly opted-in
+whole body with `jsonx:"wrapper=ids,wrapperUnknown=ignore"` allows extra
+wrapper members in REST and advertises this in OpenAPI. A missing or null
+`ids` remains invalid. When the route declares a typed `output/violations`
+slot, REST projects the missing member there as a required violation.
+Empty arrays stay nonnil and are accepted by an optional binding. Required
+bindings reject both empty forms. `null=omit` affects bare null only.
 
 The declared member uses Go JSON case folding and duplicate-value semantics,
 including errors in earlier occurrences and integer slice reuse. Only direct
