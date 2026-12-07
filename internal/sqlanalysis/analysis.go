@@ -28,8 +28,8 @@ func SQL(source string, validate InputValidator) (string, error) {
 
 // DeclarationSQL gives declaration analysis the projection and source shape of
 // runtime tuple predicates. The declaration compiler retains the authored SQL.
-func DeclarationSQL(source string) (string, error) {
-	text, _, err := prepare(source, nil, true)
+func DeclarationSQL(source string, templateExpressions sqlparser.Option) (string, error) {
+	text, _, err := prepare(source, nil, true, templateExpressions)
 	return text, err
 }
 
@@ -60,7 +60,7 @@ func parse(source string, validate InputValidator, checkPlain bool) (string, *qu
 	return text, parsed, err
 }
 
-func prepare(SQL string, validate InputValidator, allowCompositeIn bool) (string, *query.Select, error) {
+func prepare(SQL string, validate InputValidator, allowCompositeIn bool, options ...sqlparser.Option) (string, *query.Select, error) {
 	// Parent-key calls are relation predicates, not projection identity. Use
 	// the canonical macro parser only in this detached analysis copy.
 	var err error
@@ -170,11 +170,11 @@ func prepare(SQL string, validate InputValidator, allowCompositeIn bool) (string
 	}
 	result.WriteString(SQL[previous:])
 	analysis := result.String()
-	parsed, err := sqlparser.ParseQuery(unwrapAnalysisSQL(analysis), sqlparser.WithStructuralValidation())
+	parsed, err := parsePreparedQuery(unwrapAnalysisSQL(analysis), options...)
 	if err != nil {
 		return "", nil, fmt.Errorf("parse static SQL with predicate clauses: %w", err)
 	}
-	if err := validateAnalysisPredicates(parsed, markers, values); err != nil {
+	if err := validateAnalysisPredicates(parsed, markers, values, options...); err != nil {
 		return "", nil, err
 	}
 	return analysis, parsed, nil
@@ -286,7 +286,11 @@ func predicateAnalysisKeyword(selector *veltyexpr.Select) (string, error) {
 	return "", fmt.Errorf("predicate builder must end in Build")
 }
 
-func validateAnalysisPredicates(parsed *query.Select, markers map[string]string, values map[string]string) error {
+func parsePreparedQuery(source string, options ...sqlparser.Option) (*query.Select, error) {
+	return sqlparser.ParseQuery(source, append([]sqlparser.Option{sqlparser.WithStructuralValidation()}, options...)...)
+}
+
+func validateAnalysisPredicates(parsed *query.Select, markers map[string]string, values map[string]string, options ...sqlparser.Option) error {
 	seen := map[string]bool{}
 	seenValues := map[string]bool{}
 	var conditions func(node.Node, string)
@@ -372,7 +376,7 @@ func validateAnalysisPredicates(parsed *query.Select, markers map[string]string,
 				}
 				// SQLParser's generic traversal does not visit CTE declarations.
 				for _, with := range actual.WithSelects {
-					nested, err := sqlparser.ParseQuery(unwrapAnalysisSQL(with.Raw), sqlparser.WithStructuralValidation())
+					nested, err := parsePreparedQuery(unwrapAnalysisSQL(with.Raw), options...)
 					if err != nil {
 						walkErr = err
 						return false
@@ -385,7 +389,7 @@ func validateAnalysisPredicates(parsed *query.Select, markers map[string]string,
 			case *expr.Raw:
 				raw := unwrapAnalysisSQL(actual.Raw)
 				if isAnalysisQuery(raw) {
-					nested, err := sqlparser.ParseQuery(raw, sqlparser.WithStructuralValidation())
+					nested, err := parsePreparedQuery(raw, options...)
 					if err != nil {
 						walkErr = err
 					} else {

@@ -3,6 +3,7 @@ package compile
 import (
 	"github.com/viant/datly/internal/sqlanalysis"
 	"github.com/viant/datly/transcribe/dql"
+	"github.com/viant/sqlparser"
 )
 
 // DeclarationAnalysisSource reuses reader statement analysis and native
@@ -17,5 +18,5 @@ func DeclarationAnalysisSource(source string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return sqlanalysis.DeclarationSQL(template.AnalysisSQL)
+	return sqlanalysis.DeclarationSQL(template.AnalysisSQL, sqlparser.WithErrorHandler((dql.TemplateExpressions{}).Parse))
 }

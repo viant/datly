@@ -32,3 +32,18 @@ ORDER BY r.id LIMIT 51`
 	_, err = dql.AnalyzeDeclarationSQL("SELECT id FROM records\n#if($Has.X)\nAND", DeclarationAnalysisSource)
 	require.Error(t, err)
 }
+
+func TestDeclarationKeepsInlineTemplateOperands(t *testing.T) {
+	const query = `SELECT id FROM records WHERE id IN (#foreach($id in $IDs)$id#if($foreach.HasNext),#end#end) AND $criteria.In("owner_id", $OwnerIDs)`
+	for _, source := range []string{
+		query,
+		"WITH filtered AS (" + query + ") SELECT id FROM filtered",
+		"SELECT f.id FROM (" + query + ") f",
+	} {
+		analysis, err := dql.AnalyzeDeclarationSQL(source, DeclarationAnalysisSource)
+		require.NoError(t, err)
+		require.Equal(t, source, analysis.SQL)
+		require.True(t, analysis.ProjectionComplete)
+		require.Equal(t, "id", analysis.Projection[0].Source)
+	}
+}
