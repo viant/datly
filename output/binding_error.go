@@ -9,6 +9,7 @@ import (
 	bindinput "github.com/viant/bindly/input"
 	dexec "github.com/viant/datly/exec"
 	dauth "github.com/viant/datly/runtime/auth"
+	"github.com/viant/datly/spec"
 	legacy "github.com/viant/xdatly/handler/response"
 	modern "github.com/viant/xdatly/response"
 )
@@ -154,21 +155,49 @@ func readBindingBranch(err error, remaining *int) (*bindingBranch, bool) {
 
 // BindingFailureMessage projects only typed binding failures for transports
 // without a declared error envelope. It never uses private diagnostic text.
-func BindingFailureMessage(cause error, status int) (message string, ok bool) {
+func BindingFailureMessage(cause error, status int) (string, bool) {
+	message, ok, _ := bindingFailureMessage(cause, status)
+	return message, ok
+}
+
+// HTTPBindingFailureStatus shapes only the generic HTTP fallback. Declared
+// response bodies and reader envelopes are selected by the gateway first.
+func (p *Plan) HTTPBindingFailureStatus(route spec.RouteRef, message string, status int, cause error) any {
+	safe, ok, jwtHeader := bindingFailureMessage(cause, status)
+	if ok {
+		message = safe
+	}
+	response := modern.Status{Status: "error", Message: message, Error: message}
+	if p != nil && p.jwtBindingUnauthorizedEmptyDataPath != "" && route.Method == http.MethodGet &&
+		route.Path == p.jwtBindingUnauthorizedEmptyDataPath && status == http.StatusUnauthorized && jwtHeader {
+		return struct {
+			modern.Status
+			Data [0]struct{} `json:"data"`
+		}{Status: response}
+	}
+	return response
+}
+
+func bindingFailureMessage(cause error, status int) (message string, ok, jwtHeader bool) {
 	defer func() {
 		if recover() != nil {
-			message, ok = "", false
+			message, ok, jwtHeader = "", false, false
 		}
 	}()
 	if status < 400 || status >= 500 {
-		return "", false
+		return "", false, false
 	}
 	remaining := 128
 	branch, valid := readBindingBranch(cause, &remaining)
 	if !valid {
-		return "", false
+		return "", false, false
 	}
-	return branch.failureMessage(status)
+	if branch.hasVerifier && !branch.hasNominal {
+		owner, ancestors, message, ok := branch.opaqueVerifierOwner(status)
+		return message, ok, ok && len(ancestors) == 0 && owner.Kind == "header" && strings.EqualFold(owner.In, "Authorization")
+	}
+	message, ok = branch.failureMessage(status)
+	return message, ok, false
 }
 
 // Reuse the already bounded snapshot. Foreign Unwrap methods may be stateful;

@@ -316,16 +316,26 @@ func (p *Plan) NativePhysicalMissNullData(route spec.RouteRef) bool {
 		p.physicalIdentityMissNullDataPath == route.Path && p.physicalIdentityMissNullDataVisible
 }
 
-func (p *Plan) validatePhysicalIdentityMissNullData(component *spec.Component) error {
+func declaresPublicGET(component *spec.Component, path string) bool {
+	if component == nil || !strings.HasPrefix(path, "/") {
+		return false
+	}
 	for _, route := range component.Routes {
-		if route != nil && route.Method == "GET" && !route.Internal && route.Path == p.physicalIdentityMissNullDataPath {
-			if !p.emitsPhysicalMissNullData() {
-				return fmt.Errorf("physical identity miss requires a declared JSON data member that encodes as null")
-			}
-			return nil
+		if route != nil && route.Method == "GET" && !route.Internal && route.Path == path {
+			return true
 		}
 	}
-	return fmt.Errorf("physical identity miss null data path %q is not a declared public GET route", p.physicalIdentityMissNullDataPath)
+	return false
+}
+
+func (p *Plan) validatePhysicalIdentityMissNullData(component *spec.Component) error {
+	if !declaresPublicGET(component, p.physicalIdentityMissNullDataPath) {
+		return fmt.Errorf("physical identity miss null data path %q is not a declared public GET route", p.physicalIdentityMissNullDataPath)
+	}
+	if !p.emitsPhysicalMissNullData() {
+		return fmt.Errorf("physical identity miss requires a declared JSON data member that encodes as null")
+	}
+	return nil
 }
 
 func (p *Plan) emitsPhysicalMissNullData() bool {

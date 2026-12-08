@@ -90,3 +90,32 @@ SELECT id FROM records`)
 		t.Fatalf("settings tag %s: %q", tag, got)
 	}
 }
+
+func TestJWTBindingUnauthorizedEmptyDataRouteTag(t *testing.T) {
+	const route = `#setting($_ = $route('/categories', 'GET'))` + "\n"
+	const directive = `#setting($_ = $jwt_binding_unauthorized_empty_data('/categories'))`
+	component, err := parseComponentSource("example.com/output", "Categories", route+directive+"\nSELECT id FROM categories")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := dtag.SettingsFromSpec(component.Settings).StructTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := dtag.ParseSettings(reflect.StructTag(tag))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.Output.JWTBindingUnauthorizedEmptyDataPath; got != "/categories" {
+		t.Fatalf("settings tag %s: %q", tag, got)
+	}
+	for _, malformed := range []string{
+		`#setting($_ = $jwt_binding_unauthorized_empty_data(categories))`,
+		`#setting($_ = $jwt_binding_unauthorized_empty_data('categories'))`,
+		directive + "\n" + directive,
+	} {
+		if _, err := parseComponentSource("example.com/output", "Categories", route+malformed+"\nSELECT id FROM categories"); err == nil {
+			t.Fatalf("accepted invalid directive %q", malformed)
+		}
+	}
+}

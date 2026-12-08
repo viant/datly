@@ -366,3 +366,22 @@ func TestPhysicalIdentityMissRequiresPublicRouteAndVisibleNullData(t *testing.T)
 		})
 	}
 }
+
+func TestJWTBindingUnauthorizedEmptyDataRequiresPublicGetRoute(t *testing.T) {
+	for _, route := range []*spec.Route{
+		nil,
+		{Method: "GET", Path: "/different"},
+		{Method: "POST", Path: "/categories"},
+		{Method: "GET", Path: "/categories", Internal: true},
+	} {
+		component := &spec.Component{
+			Routes: []*spec.Route{route},
+			Settings: &spec.Settings{Output: &spec.OutputSettings{
+				JWTBindingUnauthorizedEmptyDataPath: "/categories",
+			}},
+		}
+		if _, err := (Compiler{}).Compile(CompileInput{Component: component, Type: reflect.TypeFor[errorDataOutput]()}); err == nil {
+			t.Fatalf("accepted nonpublic or unmatched route %+v", route)
+		}
+	}
+}

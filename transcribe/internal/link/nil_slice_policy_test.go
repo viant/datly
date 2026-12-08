@@ -33,3 +33,15 @@ func TestNilSlicePolicyAuthoredOverlay(t *testing.T) {
 		})
 	}
 }
+
+func TestJWTBindingUnauthorizedEmptyDataAuthoredOverlay(t *testing.T) {
+	base := &spec.Settings{Output: &spec.OutputSettings{NilSlicePolicy: "null", JWTBindingUnauthorizedEmptyDataPath: "/old"}}
+	plan := dql.PrepareSource("#setting($_ = $jwt_binding_unauthorized_empty_data('/categories'))\nSELECT id FROM categories")
+	if err := plan.Err(); err != nil {
+		t.Fatal(err)
+	}
+	result := (&settingsLoader{base: base, authored: plan.Directives.Settings}).Load()
+	if result.Output.JWTBindingUnauthorizedEmptyDataPath != "/categories" || result.Output.NilSlicePolicy != "null" || base.Output.JWTBindingUnauthorizedEmptyDataPath != "/old" {
+		t.Fatalf("settings overlay: %+v", result.Output)
+	}
+}

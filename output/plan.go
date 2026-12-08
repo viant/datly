@@ -75,6 +75,7 @@ type Plan struct {
 
 	physicalIdentityMissNullDataPath    string
 	physicalIdentityMissNullDataVisible bool
+	jwtBindingUnauthorizedEmptyDataPath string
 }
 
 type Result struct {
@@ -153,6 +154,12 @@ func (c Compiler) compile(input CompileInput, prepareFormats bool) (*Plan, error
 					return nil, fmt.Errorf("physical identity miss null data requires a GET path and explicit null slices")
 				}
 				p.physicalIdentityMissNullDataPath = path
+			}
+			if path := settings.Output.JWTBindingUnauthorizedEmptyDataPath; path != "" {
+				if !declaresPublicGET(input.Component, path) {
+					return nil, fmt.Errorf("JWT binding unauthorized empty data path %q is not a declared public GET route", path)
+				}
+				p.jwtBindingUnauthorizedEmptyDataPath = path
 			}
 			switch p.nilSlicePolicy {
 			case "", "null", "empty_array":

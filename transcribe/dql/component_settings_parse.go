@@ -579,6 +579,18 @@ func parseComponentSettings(blocks []directiveBlock) (ret *componentSettings, er
 				ret.Output = &spec.OutputSettings{}
 			}
 			ret.Output.PhysicalIdentityMissNullDataPath = path
+		case strings.EqualFold(name, "jwt_binding_unauthorized_empty_data"):
+			if len(args) != 1 || tail != "" || (ret.Output != nil && ret.Output.JWTBindingUnauthorizedEmptyDataPath != "") {
+				return nil, fmt.Errorf("jwt_binding_unauthorized_empty_data requires one quoted GET path, once")
+			}
+			path, quoted := parseQuotedLiteral(args[0])
+			if !quoted || !strings.HasPrefix(path, "/") {
+				return nil, fmt.Errorf("jwt_binding_unauthorized_empty_data requires a quoted GET path")
+			}
+			if ret.Output == nil {
+				ret.Output = &spec.OutputSettings{}
+			}
+			ret.Output.JWTBindingUnauthorizedEmptyDataPath = path
 		case strings.EqualFold(name, "output_exclude"):
 			if len(args) == 0 {
 				return nil, fmt.Errorf("output_exclude requires at least one field path")

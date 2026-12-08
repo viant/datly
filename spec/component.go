@@ -91,6 +91,9 @@ type OutputSettings struct {
 	// PhysicalIdentityMissNullDataPath selects one declared GET route whose
 	// native, root-owned physical identity miss should encode a nil data slice.
 	PhysicalIdentityMissNullDataPath string `json:"physicalIdentityMissNullDataPath,omitempty"`
+	// JWTBindingUnauthorizedEmptyDataPath selects a public GET route whose
+	// generic JSON JWT verification failure includes an empty data array.
+	JWTBindingUnauthorizedEmptyDataPath string `json:"jwtBindingUnauthorizedEmptyDataPath,omitempty"`
 }
 
 // GenerationSettings contains transcription controls that are consumed while
