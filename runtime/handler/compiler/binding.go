@@ -103,6 +103,9 @@ func buildBindingSpecs(component *spec.Component, inputType reflect.Type, codecs
 			result = append(result, compiled)
 		}
 	}
+	if err := applyIntegerQueryValidation(inputType, result); err != nil {
+		return nil, err
+	}
 	optional := map[string]bool{}
 	for _, binding := range result {
 		if binding.Required == nil || !*binding.Required {
