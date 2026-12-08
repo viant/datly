@@ -46,6 +46,16 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 	if p.wireType != nil {
 		visibility.FallbackName = nil
 	}
+	// Flattened body arguments keep the full path for documentation. Schema
+	// traversal starts at the argument type, and authored wire schemas already
+	// use the argument's field name as their root.
+	parentPath := ""
+	if i := strings.LastIndexByte(path, '.'); i >= 0 {
+		parentPath = path[:i+1]
+	}
+	reflectedPath := func(fieldPath string) string {
+		return canonicalSchemaPath(t, strings.TrimPrefix(fieldPath, parentPath), visibility)
+	}
 	jsonxAlternatives := map[string]*spec.WireSchema{}
 	scalarAlternatives := map[string]map[string]interface{}{}
 	runtimeSelectionPaths := map[string]bool{}
@@ -73,7 +83,7 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 			}
 		}
 		requireField = func(path string, _ reflect.StructField) bool {
-			return requiredPaths[canonicalSchemaPath(t, path, visibility)]
+			return requiredPaths[reflectedPath(path)]
 		}
 	}
 	argumentPath := path
@@ -93,11 +103,11 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 					nullable = *policy.Nullable
 				}
 				if policy.InputNamesPriority == "alias" || policy.InputGroup != "" || policy.InputUnless != "" {
-					runtimeSelectionPaths[canonicalSchemaPath(t, path, visibility)] = true
+					runtimeSelectionPaths[reflectedPath(path)] = true
 				}
 			}
 		}
-		if nativeAliases && !runtimeSelectionPaths[canonicalSchemaPath(t, path, visibility)] {
+		if nativeAliases && !runtimeSelectionPaths[reflectedPath(path)] {
 			if policy, err := registry.TimeInputSchema(field); err != nil {
 				timePolicyErr = err
 			} else if policy != nil {
@@ -128,7 +138,7 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 		return nil, timePolicyErr
 	}
 	for fieldPath, alternatives := range scalarAlternatives {
-		parts := strings.Split(canonicalSchemaPath(t, fieldPath, visibility), ".")
+		parts := strings.Split(reflectedPath(fieldPath), ".")
 		_, child, _ := schemaMember(result, parts[1:])
 		if child == nil {
 			continue
@@ -141,13 +151,13 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 		}
 	}
 	for schemaPath, schema := range p.schemas {
-		canonicalPath := canonicalSchemaPath(t, schemaPath, visibility)
-		if !runtimeSelectionPaths[canonicalPath] {
-			applyWireSchema(result, canonicalPath, schema, nativeAliases)
+		ownerPath := canonicalSchemaPath(t, schemaPath, visibility)
+		if !runtimeSelectionPaths[ownerPath] {
+			applyWireSchema(result, ownerPath, schema, nativeAliases)
 		}
 	}
 	for fieldPath, policy := range jsonxAlternatives {
-		parts := strings.Split(canonicalSchemaPath(t, fieldPath, visibility), ".")
+		parts := strings.Split(reflectedPath(fieldPath), ".")
 		_, child, _ := schemaMember(result, parts[1:])
 		if fieldPath == path {
 			child = result
@@ -207,7 +217,7 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 			child[key] = value
 		}
 		for ownerPath, owner := range p.schemas {
-			if owner != nil && owner.Required && !owner.Nullable && canonicalSchemaPath(t, ownerPath, visibility) == canonicalSchemaPath(t, fieldPath, visibility) {
+			if owner != nil && owner.Required && !owner.Nullable && canonicalSchemaPath(t, ownerPath, visibility) == reflectedPath(fieldPath) {
 				removeSchemaNull(child)
 			}
 		}

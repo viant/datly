@@ -55,10 +55,6 @@ func writeEncodedBytes(writer stdhttp.ResponseWriter, request *stdhttp.Request, 
 }
 
 func (h *Handler) writeHTTPJSON(ctx context.Context, writer stdhttp.ResponseWriter, request *stdhttp.Request, status int, payload any, contract *output.Plan) {
-	h.writeHTTPErrorJSON(ctx, writer, request, status, payload, contract, false)
-}
-
-func (h *Handler) writeHTTPErrorJSON(ctx context.Context, writer stdhttp.ResponseWriter, request *stdhttp.Request, status int, payload any, contract *output.Plan, legacyEnvelopeTextType bool) {
 	// A matching typed error payload uses its declared output contract, including
 	// casing and exclusions. Generic errors retain their existing JSON path.
 	_, rawResponse := payload.(xresponse.Response)
@@ -68,11 +64,7 @@ func (h *Handler) writeHTTPErrorJSON(ctx context.Context, writer stdhttp.Respons
 			h.writeOutputError(ctx, writer, err)
 			return
 		}
-		contentType := encoded.ContentType
-		if legacyEnvelopeTextType {
-			contentType = "text/plain; charset=utf-8"
-		}
-		writer.Header().Set("Content-Type", contentType)
+		writer.Header().Set("Content-Type", encoded.ContentType)
 		if err = writeEncodedBytes(writer, request, status, encoded.Data, contract.ResponseCompression()); err != nil {
 			h.writeOutputError(ctx, writer, err)
 		}

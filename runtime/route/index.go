@@ -7,5 +7,5 @@ func routeIndexKey(method, path string) string {
 }
 
 func routeTemplateIndexKey(method string, template *PathTemplate) string {
-	return strings.ToUpper(strings.TrimSpace(method)) + " " + template.shape()
+	return strings.ToUpper(strings.TrimSpace(method)) + " " + template.Shape()
 }

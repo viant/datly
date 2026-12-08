@@ -22,7 +22,10 @@ import (
 	modern "github.com/viant/xdatly/response"
 )
 
-type legacyHeaderInput struct{ Credential string }
+type legacyHeaderInput struct {
+	Credential string
+	ID         int
+}
 type legacyHeaderRow struct {
 	ID int `json:"id"`
 }
@@ -41,6 +44,12 @@ func legacyHeaderHandler(t *testing.T, mode string, policy *spec.ResponseCompres
 	required := true
 	calls := new(atomic.Int64)
 	c := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Scope: "example.com/records", Name: "records"}, Routes: []*spec.Route{{Method: "GET", Path: "/records"}, {Method: "HEAD", Path: "/records"}, {Method: "PATCH", Path: "/records"}}, Settings: &spec.Settings{CaseFormat: "lc", ResponseCompression: policy}, Parameters: []*spec.Parameter{{Name: "Credential", Required: &required, ErrorStatusCode: 401, ErrorMessage: "source public missing credential", Source: spec.BindSource{Kind: "header", Name: "Authorization"}}, {Name: "Status", Source: spec.BindSource{Kind: "output", Name: "status"}}, {Name: "Rows", TypeExpr: "[]*legacyHeaderRow", Source: spec.BindSource{Kind: "output", Name: "view"}}}}
+	if mode == "invalid-path" {
+		for _, route := range c.Routes {
+			route.Path = "/records/{id}"
+		}
+		c.Parameters = append(c.Parameters, &spec.Parameter{Name: "ID", TypeExpr: "int", Source: spec.BindSource{Kind: "path", Name: "id"}})
+	}
 	if readerMetadata {
 		c.RootView = &spec.View{Name: "records", TypeName: "legacyHeaderRow", Source: &spec.ViewSource{SQL: "SELECT 1 AS ID"}}
 	}
@@ -106,9 +115,10 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 		if compressed {
 			policy = &spec.ResponseCompression{Encoding: "gzip", MinSizeBytes: 0}
 		}
-		for _, mode := range []string{"binding", "plain", "success", "typed", "wrapped-typed", "joined-typed", "map", "nil", "response", "forbidden-response", "explicit-forbidden", "wrapped-legacy-denial", "explicit-not-found", "wrapped-legacy-not-found"} {
+		for _, mode := range []string{"binding", "invalid-path", "plain", "success", "typed", "wrapped-typed", "joined-typed", "map", "nil", "response", "forbidden-response", "explicit-forbidden", "wrapped-legacy-denial", "explicit-not-found", "wrapped-legacy-not-found"} {
 			t.Run(fmt.Sprintf("gzip%v/%s", compressed, mode), func(t *testing.T) {
-				h, calls := legacyHeaderHandler(t, mode, policy, false)
+				invalidPath := mode == "invalid-path"
+				h, calls := legacyHeaderHandler(t, mode, policy, invalidPath)
 				server := httptest.NewServer(h)
 				defer server.Close()
 				transport := &stdhttp.Transport{DisableCompression: true}
@@ -118,20 +128,24 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 				raw := mode == "response" || mode == "forbidden-response"
 				forbidden := mode == "explicit-forbidden" || mode == "wrapped-legacy-denial"
 				notFound := mode == "explicit-not-found" || mode == "wrapped-legacy-not-found"
-				if mode == "binding" || mode == "plain" || mode == "typed" || raw || forbidden || notFound {
+				if mode == "binding" || invalidPath || mode == "plain" || mode == "typed" || raw || forbidden || notFound {
 					methods = append(methods, "HEAD")
 				}
 				if forbidden || mode == "forbidden-response" || notFound {
 					methods = append(methods, "PATCH")
 				}
+				path := "/records"
+				if invalidPath {
+					path += "/not-an-integer"
+				}
 				for _, method := range methods {
 					rec := httptest.NewRecorder()
-					req := httptest.NewRequest(method, "/records", nil)
+					req := httptest.NewRequest(method, path, nil)
 					if mode != "binding" {
 						req.Header.Set("Authorization", "source test credential")
 					}
 					h.ServeHTTP(rec, req)
-					network, err := stdhttp.NewRequest(method, server.URL+"/records", nil)
+					network, err := stdhttp.NewRequest(method, server.URL+path, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -151,11 +165,12 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 					contentType := "application/json"
 					if mode == "binding" {
 						status = 401
-						contentType = "text/plain; charset=utf-8"
+					}
+					if invalidPath {
+						status = stdhttp.StatusBadRequest
 					}
 					if mode == "plain" {
 						status = 500
-						contentType = "text/plain; charset=utf-8"
 					}
 					if mode == "success" {
 						status = 200
@@ -190,6 +205,16 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 					} else if res.Header.Get("Content-Encoding") != "" {
 						t.Fatal("unexpected compression")
 					}
+					if invalidPath {
+						expected := `{"status":"error","message":"Bad Request","errors":[{"view":"records","parameter":"ID","statusCode":400,"message":"Bad Request"}],"rows":[],"other":null}`
+						recorded := rec.Body.Bytes()
+						if compressed {
+							recorded = decodeGzip(t, recorded)
+						}
+						if string(decoded) != expected || string(recorded) != expected {
+							t.Fatalf("invalid path error envelope changed: recorder=%s network=%s", recorded, decoded)
+						}
+					}
 					if mode == "nil" && string(decoded) != "null" {
 						t.Fatalf("explicit nil %s", decoded)
 					}
@@ -221,7 +246,7 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 						t.Fatalf("private diagnostics leaked: %s", decoded)
 					}
 				}
-				if mode == "binding" && calls.Load() != 0 {
+				if (mode == "binding" || invalidPath) && calls.Load() != 0 {
 					t.Fatal("binding failure executed handler")
 				}
 			})
@@ -260,8 +285,8 @@ func TestLegacySynthesizedErrorDeclaredReaderData(t *testing.T) {
 	h, calls := legacyHeaderHandler(t, "binding", nil, true)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/records", nil))
-	if rec.Code != 401 || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(rec.Body.String(), `"rows":[]`) || !strings.Contains(rec.Body.String(), `"other":null`) || calls.Load() != 0 {
-		t.Fatalf("fresh declared reader envelope %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 401 || rec.Header().Get("Content-Type") != "application/json" || !strings.Contains(rec.Body.String(), `"rows":[]`) || !strings.Contains(rec.Body.String(), `"other":null`) || calls.Load() != 0 {
+		t.Fatalf("fresh declared reader envelope %d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
 }
 func TestLegacySynthesizedHeaderDoesNotChangeModern(t *testing.T) {

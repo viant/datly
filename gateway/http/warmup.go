@@ -9,7 +9,7 @@ import (
 
 	dexec "github.com/viant/datly/exec"
 	druntime "github.com/viant/datly/runtime"
-	"github.com/viant/datly/spec"
+	"github.com/viant/datly/runtime/route"
 	xexec "github.com/viant/xdatly/exec"
 )
 
@@ -21,6 +21,8 @@ func writeWarmupNotFound(writer stdhttp.ResponseWriter) {
 }
 
 type warmupRoute struct {
+	ownerPath, strippedPrefix string
+	template                  *route.PathTemplate
 	target                    dexec.ComponentTarget
 	operation                 *druntime.Warmup
 	credentials               []string
@@ -29,10 +31,11 @@ type warmupRoute struct {
 }
 
 type warmupRoutes struct {
-	prefix, apiPrefix string
-	routes            map[string]*warmupRoute
-	policy            WarmupConfig
-	lifetime          *WarmupLifetime
+	prefix   string
+	matches  []*warmupRoute
+	routes   map[string]*warmupRoute
+	policy   WarmupConfig
+	lifetime *WarmupLifetime
 }
 
 type WarmupResult struct {
@@ -59,12 +62,18 @@ func newWarmupRoutes(rt *druntime.Runtime, c Config) (*warmupRoutes, error) {
 	if prefix == "" || prefix == apiPrefix {
 		return nil, fmt.Errorf("warmup prefix must be distinct")
 	}
-	result := &warmupRoutes{prefix: prefix, apiPrefix: apiPrefix, routes: map[string]*warmupRoute{}}
+	result := &warmupRoutes{prefix: prefix, routes: map[string]*warmupRoute{}}
+	owners := map[string]string{}
 	for _, endpoint := range rt.WarmupRoutes() {
 		if !strings.EqualFold(endpoint.Method, "GET") {
 			continue
 		}
-		if apiPrefix != "" && endpoint.Path != apiPrefix && !strings.HasPrefix(endpoint.Path, apiPrefix+"/") {
+		suffix := endpoint.Path
+		strippedPrefix := ""
+		if endpoint.Path == apiPrefix || strings.HasPrefix(endpoint.Path, apiPrefix+"/") {
+			strippedPrefix = apiPrefix
+			suffix = strings.TrimPrefix(endpoint.Path, apiPrefix)
+		} else if !endpoint.Internal {
 			continue
 		}
 		target, ok := rt.WarmupTarget(endpoint.Path)
@@ -83,12 +92,27 @@ func newWarmupRoutes(rt *druntime.Runtime, c Config) (*warmupRoutes, error) {
 		if err != nil {
 			return nil, err
 		}
-		path := prefix + strings.TrimPrefix(endpoint.Path, apiPrefix)
+		path := prefix + suffix
+		template, err := route.CompilePathTemplate(path)
+		if err != nil {
+			return nil, err
+		}
+		shape := template.Shape()
+		if previous, exists := owners[shape]; exists {
+			return nil, fmt.Errorf("warmup path %s collides for GET %s and GET %s", shape, previous, endpoint.Path)
+		}
+		owners[shape] = endpoint.Path
+		for _, previous := range result.matches {
+			if previous.strippedPrefix != strippedPrefix && template.Overlaps(previous.template) {
+				return nil, fmt.Errorf("overlapping warmup paths %s and %s for GET %s and GET %s", previous.template.Path(), path, previous.ownerPath, endpoint.Path)
+			}
+		}
 		if len(rt.AllowedMethodsForPath(path)) > 0 {
 			return nil, fmt.Errorf("warmup route collides with component route %s", path)
 		}
-		requestRoute := spec.RouteRef{Method: endpoint.Method, Path: endpoint.Path}
-		result.routes[requestRoute.String()] = &warmupRoute{target: target, operation: operation, credentials: credentials, cors: policy, apiKeyHeader: endpoint.APIKeyHeader, apiKeyValue: endpoint.APIKeyValue}
+		entry := &warmupRoute{ownerPath: endpoint.Path, strippedPrefix: strippedPrefix, template: template, target: target, operation: operation, credentials: credentials, cors: policy, apiKeyHeader: endpoint.APIKeyHeader, apiKeyValue: endpoint.APIKeyValue}
+		result.routes[path] = entry
+		result.matches = append(result.matches, entry)
 	}
 	if len(result.routes) == 0 {
 		return nil, nil
@@ -112,11 +136,20 @@ func (h *Handler) serveWarmup(writer stdhttp.ResponseWriter, req *stdhttp.Reques
 	if path != w.prefix && !strings.HasPrefix(path, w.prefix+"/") {
 		return false
 	}
-	targetPath := w.apiPrefix + strings.TrimPrefix(path, w.prefix)
-	target, ok := h.runtime.WarmupTarget(targetPath)
-	requestRoute, routeOK := h.runtime.WarmupRoute(targetPath)
-	endpoint := w.routes[requestRoute.String()]
-	if !ok || !routeOK || endpoint == nil || endpoint.target != target {
+	endpoint := w.routes[path]
+	if endpoint == nil {
+		for _, candidate := range w.matches {
+			if _, matched, err := candidate.template.MatchEscapedPath(path); err == nil && matched {
+				// Respect exact component routes that shadow an eligible template.
+				owner, ok := h.runtime.WarmupRoute(candidate.strippedPrefix + strings.TrimPrefix(path, w.prefix))
+				if ok && owner.Path == candidate.ownerPath {
+					endpoint = candidate
+					break
+				}
+			}
+		}
+	}
+	if endpoint == nil {
 		writeWarmupNotFound(writer)
 		return true
 	}

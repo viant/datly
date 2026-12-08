@@ -135,3 +135,24 @@ func TestJSONXNullOmissionAndArrayCells(t *testing.T) {
 		}
 	}
 }
+
+func TestFlattenedBodyMemberConversionSchema(t *testing.T) {
+	type row struct {
+		Flag *bool `json:"active" jsonx:"intToBool,null=omit"`
+	}
+	projected, err := (&schemaProjector{nativeBody: true}).argument(reflect.TypeFor[[]*row](), "Body.Rows", "rows", nil)
+	require.NoError(t, err)
+	validator, err := gojsonschema.NewSchema(gojsonschema.NewGoLoader(projected))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+	}{
+		{`[{"active":1}]`, true}, {`[{"active":false}]`, true},
+		{`[{"active":null}]`, true}, {`[{"active":2}]`, false},
+	} {
+		result, err := validator.Validate(gojsonschema.NewStringLoader(tc.raw))
+		require.NoError(t, err)
+		require.Equal(t, tc.valid, result.Valid(), "%s %v", tc.raw, result.Errors())
+	}
+}
