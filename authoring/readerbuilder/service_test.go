@@ -71,6 +71,32 @@ func TestServiceAddPredicateAlsoAddsMissingViewExpansion(t *testing.T) {
 	}
 }
 
+func TestServiceAddsInputPredicateToMultilineWrappedSQL(t *testing.T) {
+	const source = `#setting($_ = $route('/records','GET'))
+SELECT records.*, type(records, 'Record')
+FROM (SELECT
+    r.category, SUM(r.amount) AS amount
+FROM records r
+${predicate.Builder().CombineAnd($predicate.FilterGroup(0, "AND")).Build("WHERE")}
+GROUP BY r.category
+${predicate.Builder().CombineAnd($predicate.FilterGroup(1, "AND")).Build("HAVING")}) records`
+	response := New(Config{Name: "Records"}).Apply(context.Background(), Request{
+		DQL: source,
+		Operation: Operation{Type: OperationBatch, Operations: []Operation{
+			{Type: OperationAddField, Field: &Field{Name: "Categories", Type: "[]int", SourceKind: "query", SourceName: "categories"}},
+			{Type: OperationAddFieldPredicate, Predicate: &PredicateMutation{Field: "Categories", View: "records", Group: 0, Name: "in", Args: []string{"r", "category"}}},
+		}},
+	})
+	if !response.Applied || len(response.Diagnostics) != 0 {
+		t.Fatalf("input and predicate rejected: %+v", response.Diagnostics)
+	}
+	if !strings.Contains(response.DQL, `$Categories<[]int>(query/categories)`) ||
+		!strings.Contains(response.DQL, `.WithPredicate(0, "in", "r", "category")`) ||
+		!strings.HasSuffix(response.DQL, source[strings.Index(source, "SELECT records.*"):]) {
+		t.Fatalf("incorrect declaration or changed reader SQL:\n%s", response.DQL)
+	}
+}
+
 func TestServiceRejectsImplicitlySharingPredicateGroup(t *testing.T) {
 	source := `#setting($_ = $route('/records','GET'))
 #define($_ = $IDs<[]int>(query/ids).Optional())

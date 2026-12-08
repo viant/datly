@@ -720,7 +720,16 @@ func inspectViewSources(source string) ([]ViewOccurrence, []PredicateExpansion, 
 
 func startsRead(source string) bool {
 	trimmed := strings.TrimSpace(source)
-	return strings.HasPrefix(strings.ToLower(trimmed), "select ") || strings.HasPrefix(strings.ToLower(trimmed), "with ")
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[0] {
+	case 's', 'S':
+		return sqltext.FindTopLevelKeyword(trimmed, "select", 0) == 0
+	case 'w', 'W':
+		return sqltext.FindTopLevelKeyword(trimmed, "with", 0) == 0
+	}
+	return false
 }
 
 func staticInt(args []string) (int, bool) {
