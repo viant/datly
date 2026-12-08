@@ -53,6 +53,15 @@ func newConfigFixture(t *testing.T) *configFixture {
 
 func (f *configFixture) runtime(t *testing.T, options ...druntime.Option) *druntime.Runtime {
 	t.Helper()
+	rt, err := druntime.NewRuntime([]*druntime.RegisteredComponent{f.registration(t)}, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rt
+}
+
+func (f *configFixture) registration(t *testing.T) *druntime.RegisteredComponent {
+	t.Helper()
 	artifact, err := bootstrap.BuildArtifact(bootstrap.ArtifactInput{Component: f.component, InputType: reflect.TypeFor[configInput](), OutputType: reflect.TypeFor[configOutput](), DirectViewField: "Rows"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,11 +70,7 @@ func (f *configFixture) runtime(t *testing.T, options ...druntime.Option) *drunt
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := druntime.NewRuntime([]*druntime.RegisteredComponent{{Component: artifact.Component, Input: artifact.Input, OutputType: reflect.TypeFor[configOutput](), Reader: reader}}, options...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rt
+	return &druntime.RegisteredComponent{Component: artifact.Component, Input: artifact.Input, OutputType: reflect.TypeFor[configOutput](), Reader: reader}
 }
 
 func warmupConfig() Config {

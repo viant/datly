@@ -61,5 +61,9 @@ func (r *Runtime) publicComponentByRoute(method, path string) (*spec.Component, 
 	if !ok || component == nil || !r.ExposesComponent(component.Key) {
 		return nil, nil, false
 	}
+	endpoint, ok := r.bundle.RouteByMethodPath(method, path)
+	if !ok || !spec.PublicRoute(endpoint) {
+		return nil, nil, false
+	}
 	return component, params, true
 }
