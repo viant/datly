@@ -11,6 +11,13 @@ type pathSegment struct {
 	placeholder bool
 }
 
+func (s pathSegment) matches(value string) bool {
+	if s.placeholder {
+		return value != ""
+	}
+	return s.value == value
+}
+
 // PathTemplate is an immutable compiled route path.
 type PathTemplate struct {
 	path       string
@@ -107,21 +114,32 @@ func (t *PathTemplate) MatchEscapedPath(escapedPath string) (map[string]string, 
 		if err != nil {
 			return nil, false, fmt.Errorf("decode route path segment %d: %w", i, err)
 		}
-		if segment.placeholder {
-			if value == "" {
-				return nil, false, nil
-			}
-			params[segment.value] = value
-			continue
-		}
-		if segment.value != value {
+		if !segment.matches(value) {
 			return nil, false, nil
+		}
+		if segment.placeholder {
+			params[segment.value] = value
 		}
 	}
 	return params, true, nil
 }
 
-func (t *PathTemplate) shape() string {
+// Overlaps reports whether the two templates can match the same escaped path.
+func (t *PathTemplate) Overlaps(other *PathTemplate) bool {
+	if t == nil || other == nil || len(t.segments) != len(other.segments) {
+		return false
+	}
+	for i, left := range t.segments {
+		right := other.segments[i]
+		if !left.matches(right.value) && !right.matches(left.value) {
+			return false
+		}
+	}
+	return true
+}
+
+// Shape returns the path with placeholder names erased for collision checks.
+func (t *PathTemplate) Shape() string {
 	if t == nil {
 		return ""
 	}
