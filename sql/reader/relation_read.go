@@ -173,7 +173,14 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	}
 	// Composite selection and pagination share one tuple matcher for SQL,
 	// lazy replay and scalar warmed groups, including a single parent.
-	if deferWindow || r.readAll || r.parentCount > 1 || len(composite) > 0 {
+	// A nonpartitioned scalar query for one key has one parent window, even
+	// when it is the last batch (or a budget split) of a larger relation.
+	parentCount := r.parentCount
+	if r.plan.Partitioner == nil {
+		parentCount = len(placeholders)
+	}
+	sqlWindow := !r.readAll && len(composite) == 0 && parentCount <= 1
+	if deferWindow || !sqlWindow {
 		options = append(options, rsql.WithBuilderExcludePagination(true))
 	}
 	if len(composite) > 0 {
@@ -207,7 +214,9 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	if err := r.applyWarmupMatcher(r.ctx, query, matcher, columns, querySelector); err != nil {
 		return fmt.Errorf("build relation warmup matcher for %s: %w", view.Spec.Name, err)
 	}
-	if deferWindow || !r.readAll && r.parentCount <= 1 && len(composite) == 0 {
+	// A canonical warmup has an unpaged population to slice independently
+	// of the bounded SQL. Exact-query replay already contains its page.
+	if deferWindow || (sqlWindow && matcher.IdentitySQL == "") {
 		matcher.Offset = 0
 		matcher.Limit = 0
 	}
