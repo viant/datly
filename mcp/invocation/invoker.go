@@ -88,6 +88,9 @@ func (i *Invoker) Execute(ctx context.Context, request Request) (*Execution, *js
 			err = errors.Join(err, cancellation)
 		}
 		if err != nil {
+			if access.ResourceDenied(err) {
+				return nil, (&jsonrpc.Error{Code: -32003, Message: "MCP resource authorization denied"}).WithCause(err)
+			}
 			if access.Denied(err) {
 				return nil, jsonrpc.NewInvalidRequest("MCP tool authorization denied", nil).WithCause(err)
 			}

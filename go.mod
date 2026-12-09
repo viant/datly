@@ -15,7 +15,7 @@ require (
 	github.com/viant/gmetric v0.3.2
 	github.com/viant/govalidator v0.3.4-0.20260913213120-027a9dd54d73
 	github.com/viant/gsheets v0.1.0
-	github.com/viant/mcp v0.24.2-0.20261102163024-7166d81ea725
+	github.com/viant/mcp v0.24.2-0.20261123190721-fe65ff2ff9ca
 	github.com/viant/mcp-protocol v0.19.2-0.20261120030440-3a539e7c1818
 	github.com/viant/parsly v0.3.3
 	github.com/viant/sqlparser v0.13.2-0.20261116181906-966687e8c8a7
@@ -69,7 +69,7 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/goccy/go-json v0.10.2 // indirect
+	github.com/goccy/go-json v0.10.5 // indirect
 	github.com/golang-jwt/jwt/v4 v4.5.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/s2a-go v0.1.9 // indirect
@@ -94,7 +94,12 @@ require (
 	github.com/richardlehane/mscfb v1.0.4 // indirect
 	github.com/richardlehane/msoleps v1.0.3 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.6.0 // indirect
-	github.com/viant/gosh v0.2.1 // indirect
+	github.com/tidwall/gjson v1.20.0 // indirect
+	github.com/tidwall/match v1.1.1 // indirect
+	github.com/tidwall/pretty v1.2.0 // indirect
+	github.com/tidwall/sjson v1.2.5 // indirect
+	github.com/tiendc/go-deepcopy v1.7.1 // indirect
+	github.com/viant/gosh v0.2.4 // indirect
 	github.com/viant/igo v0.2.0 // indirect
 	github.com/xeipuuv/gojsonpointer v0.0.0-20180127040702-4e3ac2762d5f // indirect
 	github.com/xeipuuv/gojsonreference v0.0.0-20180127040603-bd5ef7bd5415 // indirect
@@ -130,7 +135,7 @@ require (
 	github.com/viant/afs v1.30.1-0.20260914155934-90e95d483861
 	github.com/viant/bindly v0.5.1-0.20261203100205-86f9d1e94dfc
 	github.com/viant/godiff v0.4.3-0.20260914060527-9f2005ca82e8
-	github.com/viant/jsonrpc v0.25.1
+	github.com/viant/jsonrpc v0.25.2-0.20261113180529-6b4100cf455d
 	github.com/viant/scy v0.35.1-0.20260914041206-699e6c909726
 	github.com/viant/toolbox v0.39.0
 	github.com/viant/xlsy v0.3.2-0.20261116092351-baa9ff16d7d4
