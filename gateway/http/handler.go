@@ -315,6 +315,9 @@ func (h *Handler) serveHTTP(writer stdhttp.ResponseWriter, req *stdhttp.Request)
 		} else if fallback, owned := readerlookup.Fallback(execErr, statusCode); owned {
 			actual = fallback
 		} else {
+			if detail := h.bodyTypeMismatchMessage(ctx, target, effective, statusCode, execErr); detail != "" {
+				message = detail
+			}
 			actual = contract.HTTPBindingFailureStatus(target.Route, message, statusCode, execErr)
 		}
 	}
