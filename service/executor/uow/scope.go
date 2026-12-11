@@ -41,15 +41,16 @@ type carrier struct {
 
 // Scope coordinates component frames and database transactions for one root operation.
 type Scope struct {
-	mu        sync.Mutex
-	flushMu   sync.Mutex
-	root      *Frame
-	databases map[*sql.DB]*databaseUnit
-	completed bool
-	failed    error
-	nextFrame uint64
-	nextOp    uint64
-	nextDB    uint64
+	mu          sync.Mutex
+	flushMu     sync.Mutex
+	root        *Frame
+	databases   map[*sql.DB]*databaseUnit
+	completed   bool
+	failed      error
+	afterCommit []func(context.Context)
+	nextFrame   uint64
+	nextOp      uint64
+	nextDB      uint64
 }
 
 // Frame owns the mutation timeline of one component invocation.
@@ -499,29 +500,77 @@ func (b *Buffer) Transaction(ctx context.Context) (*sql.Tx, error) {
 	return unit.tx, nil
 }
 
+// AfterCommit registers a best-effort side effect at the root commit boundary.
+// Callbacks run once, in registration order, only after every transaction owned
+// by this scope commits. They are discarded on failure or when a transaction is
+// externally owned: its eventual commit cannot be observed by this scope.
+// A callback must handle its own errors; committed writes cannot be rolled back.
+func (s *Scope) AfterCommit(callback func(context.Context)) error {
+	if s == nil {
+		return fmt.Errorf("mutation unit of work is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.completed {
+		return ErrCompleted
+	}
+	if s.failed != nil {
+		return errors.Join(ErrFailed, s.failed)
+	}
+	if callback != nil {
+		s.afterCommit = append(s.afterCommit, callback)
+	}
+	return nil
+}
+
 // Finish drains and completes locally owned transactions at the root boundary.
 func (s *Scope) Finish(ctx context.Context, cause error) error {
 	if s == nil {
 		return cause
 	}
 	s.flushMu.Lock()
-	defer s.flushMu.Unlock()
+	callbacks, err := s.finishLocked(ctx, cause)
+	s.flushMu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, callback := range callbacks {
+		callback(ctx)
+	}
+	return nil
+}
+
+func (s *Scope) finishLocked(ctx context.Context, cause error) ([]func(context.Context), error) {
 	s.mu.Lock()
 	if s.completed {
 		s.mu.Unlock()
-		return errors.Join(cause, ErrCompleted)
+		return nil, errors.Join(cause, ErrCompleted)
 	}
 	s.completed = true
 	sealFrameTree(s.root)
+	callbacks := s.afterCommit
+	s.afterCommit = nil
 	s.mu.Unlock()
 
 	if cause == nil {
 		cause = s.flushLocked(ctx, s.root, nil, "")
 	}
 	if cause != nil {
-		return errors.Join(cause, s.rollbackLocal())
+		return nil, errors.Join(cause, s.rollbackLocal())
 	}
-	return s.commitLocal()
+	if err := s.commitLocal(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	external := false
+	for _, unit := range s.databases {
+		external = external || unit.external
+	}
+	s.mu.Unlock()
+	if external {
+		return nil, nil
+	}
+	return callbacks, nil
 }
 
 func sealFrameTree(frame *Frame) {
