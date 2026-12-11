@@ -4,16 +4,21 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"github.com/viant/bindly"
+	bindinput "github.com/viant/bindly/input"
 	"github.com/viant/bindly/locator"
 	dexec "github.com/viant/datly/exec"
 	"github.com/viant/datly/internal/drainowner"
+	"github.com/viant/datly/internal/inputvisibility"
 	"github.com/viant/datly/internal/responsebinding"
 	"github.com/viant/datly/internal/selectorcompanion"
 	rhandler "github.com/viant/datly/runtime/handler"
@@ -22,6 +27,7 @@ import (
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
 	"github.com/viant/sqlx"
+	"github.com/viant/tagly/format/text"
 	xshape "github.com/viant/x/shape"
 	xbind "github.com/viant/xdatly/bind"
 	xhandler "github.com/viant/xdatly/handler"
@@ -656,7 +662,7 @@ func (e *Engine) Execute(ctx context.Context, request Request) (actual any, fail
 				options = append(options, bindly.WithBindingObserver(reads.observe))
 			}
 			if err := scope.Bind(ctx, input, options...); err != nil {
-				return err
+				return describeBodyTypeError(request.Input, err)
 			}
 		}
 		if selectors != nil && !bound {
@@ -968,6 +974,108 @@ func invocationInput(inputType reflect.Type, supplied any) (any, bool, error) {
 		return nil, false, fmt.Errorf("bound component input must be a non-nil *%s, got %T", inputType, supplied)
 	}
 	return supplied, true, nil
+}
+
+// describeBodyTypeError adds a public message at the binding that owns the
+// failure. The decoder's cause stays available through the original chain.
+func describeBodyTypeError(contract *registry.RouteInputContract, err error) error {
+	owner, ok := err.(*bindly.BindingError)
+	if !ok || owner == nil || owner.Kind != "body" || owner.In == "" || owner.Message != "" ||
+		(owner.Code != 0 && owner.Code != http.StatusBadRequest) {
+		return err
+	}
+	invalid, ok := owner.Unwrap().(*bindinput.Error)
+	if !ok || invalid == nil || (invalid.Code != 0 && invalid.Code != http.StatusBadRequest) {
+		return err
+	}
+	mismatch, ok := invalid.Cause.(*json.UnmarshalTypeError)
+	if !ok || mismatch == nil || mismatch.Type == nil || mismatch.Offset <= 0 {
+		return err
+	}
+	switch mismatch.Value {
+	case "string", "number", "bool", "object", "array":
+	default:
+		return err // An overflow error, for example, can contain a submitted literal.
+	}
+	member, index, position := mismatch.Field, "", -1
+	if prefix, name, indexed := strings.Cut(member, "."); indexed {
+		var parseErr error
+		position, parseErr = strconv.Atoi(prefix)
+		if parseErr != nil || position < 0 {
+			return err
+		}
+		member, index = name, strconv.Itoa(position)
+	}
+	for _, field := range contract.Fields() {
+		if field.Path() != owner.Path {
+			continue
+		}
+		binding := field.Binding()
+		hidden, fieldErr := field.Internal()
+		if fieldErr != nil || hidden || binding.Location.Kind != "body" || binding.Location.In != owner.In ||
+			binding.Transformer != nil || field.SourceType() != field.DestinationType() {
+			return err
+		}
+		shape := xshape.Runtime{}
+		list := shape.Indirect(field.DestinationType())
+		if list.Kind() != reflect.Slice && (list.Kind() != reflect.Array || position >= list.Len()) {
+			return err
+		}
+		row := shape.Indirect(list.Elem())
+		if row.Kind() != reflect.Struct {
+			return err
+		}
+		metadata := binding.BodyRepresentation
+		for metadata != nil && metadata.Original().Kind() == reflect.Pointer {
+			metadata = metadata.Elem()
+		}
+		fields := xshape.Linked(row).JSONFields
+		if metadata != nil {
+			metadata = metadata.Elem()
+		}
+		if metadata != nil {
+			fields = metadata.JSONFields
+		}
+		members, fieldErr := fields()
+		if fieldErr != nil {
+			return err
+		}
+		for _, field := range members {
+			if field.Name != member || field.Quoted || inputvisibility.InternalRepresentation(row, field.Field.Index, metadata) ||
+				shape.Indirect(field.Field.ReflectedType) != mismatch.Type {
+				continue
+			}
+			name := field.Name
+			if tag, _, _ := strings.Cut(field.Field.Tag.Get("json"), ","); tag == "" {
+				name = text.FormatName(name, "lc")
+			}
+			if strings.Contains(name, "${") || strings.Contains(binding.Location.In, "${") {
+				return err
+			}
+			expected := mismatch.Type.Kind().String()
+			switch mismatch.Type.Kind() {
+			case reflect.Bool:
+				expected = "boolean"
+			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+				expected = "integer"
+			case reflect.Float32, reflect.Float64:
+				expected = "number"
+			case reflect.Slice, reflect.Array:
+				if mismatch.Type.Elem().Kind() == reflect.Uint8 {
+					return err
+				}
+				expected = "array"
+			case reflect.String:
+			default:
+				return err
+			}
+			reported := *owner
+			reported.Message = fmt.Sprintf("failed to unmarshal %s[%s].%s, expected %s", binding.Location.In, index, name, expected)
+			return &reported
+		}
+		break
+	}
+	return err
 }
 
 // BoundInput skips request-provider binding. Required request fields still

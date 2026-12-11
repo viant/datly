@@ -1,19 +1,68 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/viant/datly/bootstrap"
 	druntime "github.com/viant/datly/runtime"
 	customhandler "github.com/viant/datly/runtime/handler/custom"
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
 )
+
+func TestHandlerBubblesJSONBodyTypeError(t *testing.T) {
+	type row struct {
+		PricingModel string   `json:",omitempty"`
+		Limit        int      `json:"limit"`
+		Categories   []string `json:"iabCategory"`
+	}
+	type input struct{ Rows []*row }
+	type output struct{}
+	component := &spec.Component{
+		Key:        spec.Key{Kind: spec.KindComponent, Scope: "test", Name: "Records"},
+		Routes:     []*spec.Route{{Method: http.MethodPatch, Path: "/records"}},
+		Parameters: []*spec.Parameter{{Name: "Rows", Source: spec.BindSource{Kind: "body", Name: "data"}}},
+	}
+	artifact, err := bootstrap.BuildArtifact(bootstrap.ArtifactInput{
+		Component: component, InputType: reflect.TypeFor[input](), OutputType: reflect.TypeFor[output](),
+	})
+	require.NoError(t, err)
+	rt, err := druntime.NewRuntime([]*registry.RegisteredComponent{{
+		Component: artifact.Component, Input: artifact.Input, OutputType: reflect.TypeFor[output](),
+		Handler: customhandler.NewFunc[input, output](func(context.Context, *input) (*output, error) {
+			t.Fatal("the handler must not run after a decoding error")
+			return nil, nil
+		}),
+	}})
+	require.NoError(t, err)
+	var diagnostics bytes.Buffer
+	handler := NewHandler(rt, slog.New(slog.NewJSONHandler(&diagnostics, nil)), "test")
+	for _, tc := range []struct{ body, message string }{
+		{`{"data":[{"pricingModel":1}]}`, "failed to unmarshal data[0].pricingModel, expected string"},
+		{`{"data":[{},{"iabCategory":"redact-me"}]}`, "failed to unmarshal data[1].iabCategory, expected array"},
+		{`{"data":[{"limit":"redact-me"}]}`, "failed to unmarshal data[0].limit, expected integer"},
+		{`{"data":[{"limit":999999999999999999999}]}`, "Bad Request"},
+		{`{"data":[{"limit":}]}`, "Bad Request"},
+	} {
+		diagnostics.Reset()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPatch, "/records", strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(response, request)
+		require.Equal(t, http.StatusBadRequest, response.Code)
+		require.JSONEq(t, `{"status":"error","message":"`+tc.message+`","error":"`+tc.message+`"}`, response.Body.String())
+		require.Contains(t, diagnostics.String(), `"error":"`+tc.message+`"`)
+		require.NotContains(t, diagnostics.String(), "redact-me")
+	}
+}
 
 func TestHandlerUsesAuthoredBindingErrorStatusAndMessage(t *testing.T) {
 	type input struct {
