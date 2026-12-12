@@ -1119,6 +1119,8 @@ github.com/viant/scy v0.35.1-0.20260914041206-699e6c909726 h1:vXZewpcbOqVvj1yNxw
 github.com/viant/scy v0.35.1-0.20260914041206-699e6c909726/go.mod h1:g0VcBa8khWhEZcqdIucss4irMGL+qpbRMnjr5IvB7Bw=
 github.com/viant/sqlparser v0.13.2-0.20261116181906-966687e8c8a7 h1:Q2F+EUjgLYiiE28O6U9B4xhHsH+p4UjDq0HKvJIweHE=
 github.com/viant/sqlparser v0.13.2-0.20261116181906-966687e8c8a7/go.mod h1:2QRGiGZYk2/pjhORGG1zLVQ9JO+bXFhqIVi31mkCRPg=
+github.com/viant/sqlparser v0.13.2-0.20261212080744-a6379f66acdc h1:hy6zucvgmv2NB1N0F8OWqkYzikrFZpKyQdW1WCZHKSI=
+github.com/viant/sqlparser v0.13.2-0.20261212080744-a6379f66acdc/go.mod h1:2QRGiGZYk2/pjhORGG1zLVQ9JO+bXFhqIVi31mkCRPg=
 github.com/viant/sqlx v0.26.2-0.20261208173950-000244b59aee h1:Vx36JxdmXV2JBuWQvDLL4c3evX/XY7feFqhlGLaK4rw=
 github.com/viant/sqlx v0.26.2-0.20261208173950-000244b59aee/go.mod h1:WMpHEeUsJW26BVr/3pVshoWIdgJb4XNkGH7GN4u0OsM=
 github.com/viant/structology v0.10.2-0.20261211235954-f9335cce631b h1:Ik8AxvaXgAzbmlPu5vTtPLGt0zbpoMJsFrtNOpfrblc=
