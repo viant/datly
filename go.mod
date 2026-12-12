@@ -12,6 +12,7 @@ require (
 	github.com/viant/aerospike v0.4.5-0.20261008043351-154a50202766
 	github.com/viant/assertly v0.9.1-0.20220620174148-bab013f93a60
 	github.com/viant/authz v0.1.2-0.20261112184253-02e92dcfc66b
+	github.com/viant/bigquery v0.5.5-0.20261112202235-311cfdbb627f
 	github.com/viant/gmetric v0.3.2
 	github.com/viant/govalidator v0.3.4-0.20260913213120-027a9dd54d73
 	github.com/viant/gsheets v0.1.0
@@ -20,7 +21,7 @@ require (
 	github.com/viant/parsly v0.3.3
 	github.com/viant/sqlparser v0.13.2-0.20261116181906-966687e8c8a7
 	github.com/viant/sqlx v0.26.2-0.20261208173950-000244b59aee
-	github.com/viant/structology v0.10.2-0.20261116121336-d1368d5fc29c
+	github.com/viant/structology v0.10.2-0.20261211235954-f9335cce631b
 	github.com/viant/structql v0.5.5-0.20261012183420-6a47e96ff5b5
 	github.com/viant/tagly v0.4.2-0.20261130182428-31f894572d63
 	github.com/viant/velty v0.4.1-0.20260915052314-fca47c0595f8
@@ -94,6 +95,7 @@ require (
 	github.com/richardlehane/mscfb v1.0.4 // indirect
 	github.com/richardlehane/msoleps v1.0.3 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.6.0 // indirect
+	github.com/viant/afsc v1.18.0 // indirect
 	github.com/viant/gosh v0.2.1 // indirect
 	github.com/viant/igo v0.2.0 // indirect
 	github.com/xeipuuv/gojsonpointer v0.0.0-20180127040702-4e3ac2762d5f // indirect
@@ -128,7 +130,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.2.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/viant/afs v1.30.1-0.20260914155934-90e95d483861
-	github.com/viant/bindly v0.5.1-0.20261203100205-86f9d1e94dfc
+	github.com/viant/bindly v0.5.1-0.20261212000005-7b3f1af28233
 	github.com/viant/godiff v0.4.3-0.20260914060527-9f2005ca82e8
 	github.com/viant/jsonrpc v0.25.1
 	github.com/viant/scy v0.35.1-0.20260914041206-699e6c909726

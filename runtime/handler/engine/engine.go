@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/viant/bindly"
 	bindinput "github.com/viant/bindly/input"
@@ -27,6 +28,7 @@ import (
 	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
 	"github.com/viant/sqlx"
+	structunmarshal "github.com/viant/structology/encoding/json/unmarshal"
 	"github.com/viant/tagly/format/text"
 	xshape "github.com/viant/x/shape"
 	xbind "github.com/viant/xdatly/bind"
@@ -980,7 +982,7 @@ func invocationInput(inputType reflect.Type, supplied any) (any, bool, error) {
 // failure. The decoder's cause stays available through the original chain.
 func describeBodyTypeError(contract *registry.RouteInputContract, err error) error {
 	owner, ok := err.(*bindly.BindingError)
-	if !ok || owner == nil || owner.Kind != "body" || owner.In == "" || owner.Message != "" ||
+	if !ok || owner == nil || owner.Kind != "body" || owner.Message != "" ||
 		(owner.Code != 0 && owner.Code != http.StatusBadRequest) {
 		return err
 	}
@@ -988,7 +990,22 @@ func describeBodyTypeError(contract *registry.RouteInputContract, err error) err
 	if !ok || invalid == nil || (invalid.Code != 0 && invalid.Code != http.StatusBadRequest) {
 		return err
 	}
+	if owner.In == "" {
+		return describeRequiredBodyField(contract, owner, invalid.Cause)
+	}
 	mismatch, ok := invalid.Cause.(*json.UnmarshalTypeError)
+	date, dateFailure := invalid.Cause.(*structunmarshal.PathError)
+	if dateFailure && date != nil {
+		mismatch, ok = date.Err.(*json.UnmarshalTypeError)
+		index, field, found := strings.Cut(strings.TrimPrefix(date.Path, "["), "].")
+		if !ok || mismatch == nil || mismatch.Type != reflect.TypeFor[time.Time]() ||
+			!strings.HasPrefix(date.Path, "[") || !found || field == "" || strings.ContainsAny(field, ".[]") {
+			return err
+		}
+		detail := *mismatch
+		detail.Field = index + "." + field
+		mismatch = &detail
+	}
 	if !ok || mismatch == nil || mismatch.Type == nil || mismatch.Offset <= 0 {
 		return err
 	}
@@ -1066,6 +1083,11 @@ func describeBodyTypeError(contract *registry.RouteInputContract, err error) err
 				}
 				expected = "array"
 			case reflect.String:
+			case reflect.Struct:
+				if !dateFailure {
+					return err
+				}
+				expected = "time string"
 			default:
 				return err
 			}
@@ -1076,6 +1098,59 @@ func describeBodyTypeError(contract *registry.RouteInputContract, err error) err
 		break
 	}
 	return err
+}
+
+func describeRequiredBodyField(contract *registry.RouteInputContract, owner *bindly.BindingError, cause error) error {
+	missing, ok := cause.(*bindinput.RequiredFieldError)
+	if !ok || missing == nil {
+		return owner
+	}
+	for _, field := range contract.Fields() {
+		if field.Path() != owner.Path {
+			continue
+		}
+		binding := field.Binding()
+		hidden, err := field.Internal()
+		if err != nil || hidden || binding.Location.Kind != "body" || binding.Location.In != "" ||
+			binding.Transformer != nil || field.SourceType() != field.DestinationType() {
+			return owner
+		}
+		object := (xshape.Runtime{}).Indirect(field.DestinationType())
+		if object.Kind() != reflect.Struct {
+			return owner
+		}
+		metadata := binding.BodyRepresentation
+		for metadata != nil && metadata.Original().Kind() == reflect.Pointer {
+			metadata = metadata.Elem()
+		}
+		fields := xshape.Linked(object).JSONFields
+		if metadata != nil {
+			fields = metadata.JSONFields
+		}
+		members, err := fields()
+		if err != nil {
+			return owner
+		}
+		for _, member := range members {
+			tag := member.Field.Tag
+			if member.Name != missing.Field || tag.Get("required") != "true" || tag.Get("optional") == "true" ||
+				inputvisibility.InternalRepresentation(object, member.Field.Index, metadata) {
+				continue
+			}
+			name := member.Name
+			if alias, _, _ := strings.Cut(tag.Get("json"), ","); alias == "" {
+				name = text.FormatName(name, "lc")
+			}
+			if name != "" && !strings.Contains(name, "${") {
+				reported := *owner
+				reported.Message = name + " is required"
+				return &reported
+			}
+			break
+		}
+		break
+	}
+	return owner
 }
 
 // BoundInput skips request-provider binding. Required request fields still
