@@ -136,7 +136,7 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 				}
 				path := "/records"
 				if invalidPath {
-					path += "/not-an-integer"
+					path += "/fixture-credential-marker"
 				}
 				for _, method := range methods {
 					rec := httptest.NewRecorder()
@@ -206,7 +206,7 @@ func TestLegacySynthesizedErrorContentTypeBoundary(t *testing.T) {
 						t.Fatal("unexpected compression")
 					}
 					if invalidPath {
-						expected := `{"status":"error","message":"Bad Request","errors":[{"view":"records","parameter":"ID","statusCode":400,"message":"Bad Request"}],"rows":[],"other":null}`
+							expected := `{"status":"error","message":"ID must be an integer","errors":[{"view":"records","parameter":"ID","statusCode":400,"message":"ID must be an integer"}],"rows":[],"other":null}`
 						recorded := rec.Body.Bytes()
 						if compressed {
 							recorded = decodeGzip(t, recorded)

@@ -3,6 +3,7 @@ package output
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/viant/bindly"
@@ -52,12 +53,16 @@ func projectBindingErrors(cause error, status int, readerView string) (result []
 		result, message, ok = branch.projectNominal(status, readerView)
 		return result, message, "", ok
 	}
-	approvedMessage, _ := branch.failureMessage(status)
+	message = branch.integerPathMessage(status)
+	approvedMessage := message
+	if approvedMessage == "" {
+		approvedMessage, _ = branch.failureMessage(status)
+	}
 	result, ok = branch.project(status, approvedMessage)
 	if ok && !branch.group {
 		requiredMember, _ = dexec.WrapperRequiredMember(branch.owner, status)
 	}
-	return result, "", requiredMember, ok
+	return result, message, requiredMember, ok
 }
 
 func readBindingBranch(err error, remaining *int) (*bindingBranch, bool) {
@@ -196,6 +201,9 @@ func bindingFailureMessage(cause error, status int) (message string, ok, jwtHead
 		owner, ancestors, message, ok := branch.opaqueVerifierOwner(status)
 		return message, ok, ok && len(ancestors) == 0 && owner.Kind == "header" && strings.EqualFold(owner.In, "Authorization")
 	}
+	if message := branch.integerPathMessage(status); message != "" {
+		return message, true, false
+	}
 	message, ok = branch.failureMessage(status)
 	return message, ok, false
 }
@@ -238,6 +246,32 @@ func (branch *bindingBranch) failureMessage(status int) (string, bool) {
 		branch = branch.children[0]
 	}
 	return "", false
+}
+
+func (n *bindingBranch) integerPathMessage(status int) string {
+	if status != http.StatusBadRequest || n.hasNominal || n.hasVerifier {
+		return ""
+	}
+	// A nested component's path binding does not describe the caller's URL.
+	for n.owner == nil && !n.group && n.input == nil && len(n.children) == 1 {
+		n = n.children[0]
+	}
+	owner := n.owner
+	if owner == nil || owner.Kind != "path" || owner.In == "" || n.group ||
+		owner.Message != "" || (owner.Code != 0 && owner.Code != status) || len(n.children) != 1 {
+		return ""
+	}
+	input := n.children[0].input
+	if input == nil || (input.Code != 0 && input.Code != status) {
+		return ""
+	}
+	cause, ok := input.Cause.(*strconv.NumError)
+	if !ok || cause == nil || cause.Err != strconv.ErrSyntax ||
+		(cause.Func != "ParseInt" && cause.Func != "ParseUint") {
+		return ""
+	}
+	// Name is declared by the binding. Num and the parser's raw text are private.
+	return owner.Name + " must be an integer"
 }
 
 // opaqueVerifierOwner shares the exact transport-owner admission used by
