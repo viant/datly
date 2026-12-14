@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"fmt"
 	stdhttp "net/http"
 	"net/url"
@@ -183,7 +184,25 @@ func (h *Handler) serveWarmup(writer stdhttp.ResponseWriter, req *stdhttp.Reques
 	execution := xexec.New(xexec.WithMethod(req.Method), xexec.WithURI(path), xexec.WithTraceResource("datly", h.version))
 	ctx = xexec.WithContext(ctx, execution)
 	snapshot := w.snapshot(ctx, req, endpoint)
-	result, status, err := endpoint.execute(ctx, w.policy, snapshot, h.logger)
+	readSelection := func() ([]druntime.WarmupCaseSelector, error) {
+		if req.Body == nil || req.Body == stdhttp.NoBody {
+			return nil, nil
+		}
+		// A stalled upload must release the server-owned warmup lifetime on shutdown or timeout.
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(done)
+			_ = stdhttp.NewResponseController(writer).SetReadDeadline(time.Now())
+			_ = req.Body.Close()
+		})
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+		return decodeWarmupSelection(stdhttp.MaxBytesReader(writer, req.Body, 8192))
+	}
+	result, status, err := endpoint.execute(ctx, w.policy, snapshot, readSelection, h.logger)
 	result.Elapsed = time.Since(execution.StartTime)
 	if err != nil && h.logger != nil {
 		h.logger.Error("HTTP cache warmup failed", "reqTraceId", result.TraceID, "target", result.Target, "error", err)

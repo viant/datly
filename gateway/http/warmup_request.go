@@ -1,13 +1,17 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	stdhttp "net/http"
 	"net/url"
 
 	"github.com/viant/bindly/provider/values"
+	druntime "github.com/viant/datly/runtime"
 	xexec "github.com/viant/xdatly/exec"
 	xlogger "github.com/viant/xdatly/logger"
 )
@@ -32,7 +36,7 @@ func (w *warmupRoutes) snapshot(ctx context.Context, req *stdhttp.Request, endpo
 	return request.WithContext(ctx)
 }
 
-func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *stdhttp.Request, logger xlogger.Logger) (WarmupResult, int, error) {
+func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *stdhttp.Request, readSelection func() ([]druntime.WarmupCaseSelector, error), logger xlogger.Logger) (WarmupResult, int, error) {
 	result := WarmupResult{Target: e.target.Route.String(), Status: "rejected"}
 	if execution := xexec.GetContext(ctx); execution != nil {
 		result.TraceID = execution.TraceID
@@ -51,6 +55,23 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 	}
 	if err := ctx.Err(); err != nil {
 		return result, warmupErrorStatus(ctx, 500), err
+	}
+	selectors, err := readSelection()
+	if ctx.Err() != nil {
+		return result, warmupErrorStatus(ctx, 500), ctx.Err()
+	}
+	if err != nil {
+		return result, 400, err
+	}
+	operation := e.operation
+	if selectors != nil {
+		operation, err = operation.SelectCases(ctx, selectors)
+		if err != nil {
+			if errors.Is(err, druntime.ErrWarmupSelection) {
+				return result, 400, err
+			}
+			return result, warmupErrorStatus(ctx, 500), err
+		}
 	}
 	if policy.Started != nil {
 		started := result
@@ -71,7 +92,7 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 	if err := ctx.Err(); err != nil {
 		return result, warmupErrorStatus(ctx, 500), err
 	}
-	operation, err := e.operation.Prepare(ctx, values.New("header", headers))
+	operation, err = operation.Prepare(ctx, values.New("header", headers))
 	if err != nil {
 		return result, warmupErrorStatus(ctx, classifyRequestError(err)), err
 	}
@@ -98,4 +119,56 @@ func warmupErrorStatus(ctx context.Context, fallback int) int {
 		return stdhttp.StatusServiceUnavailable
 	}
 	return fallback
+}
+
+// decodeWarmupSelection keeps transport values separate from the reader inputs.
+// Only a zero-byte body requests the complete declared plan.
+func decodeWarmupSelection(body io.Reader) ([]druntime.WarmupCaseSelector, error) {
+	data, err := io.ReadAll(body)
+	if err != nil || len(data) == 0 {
+		return nil, err
+	}
+	var input struct {
+		Select []struct {
+			Warmup json.RawMessage `json:"warmup"`
+			Values json.RawMessage `json:"values"`
+		} `json:"select"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return nil, fmt.Errorf("expected one warmup selection document")
+	}
+	if len(input.Select) == 0 {
+		return nil, fmt.Errorf("select must be a nonempty array")
+	}
+	selectors := make([]druntime.WarmupCaseSelector, len(input.Select))
+	for i, item := range input.Select {
+		s := &selectors[i]
+		if item.Warmup != nil {
+			if err := json.Unmarshal(item.Warmup, &s.Warmup); err != nil || s.Warmup == "" {
+				return nil, fmt.Errorf("select[%d].warmup must name a policy", i)
+			}
+		}
+		if item.Values != nil {
+			var params map[string][]*string
+			if err := json.Unmarshal(item.Values, &params); err != nil || params == nil {
+				return nil, fmt.Errorf("select[%d].values must be an object of string arrays", i)
+			}
+			s.Values = make(map[string][]string, len(params))
+			for name, values := range params {
+				s.Values[name] = make([]string, len(values))
+				for j, v := range values {
+					if v == nil {
+						return nil, fmt.Errorf("select[%d].values[%q] requires string alternatives", i, name)
+					}
+					s.Values[name][j] = *v
+				}
+			}
+		}
+	}
+	return selectors, nil
 }

@@ -104,7 +104,7 @@ func TestHTTPWarmupSQLite(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer h.Shutdown(context.Background())
-			req := httptest.NewRequest("POST", "/admin/warm/records?tenant=999&target=unknown", strings.NewReader(`{"target":"unknown","tenant":999}`))
+			req := httptest.NewRequest("POST", "/admin/warm/records?tenant=999&target=unknown", nil)
 			req.Header.Set("X-Admin", "admin")
 			response := httptest.NewRecorder()
 			h.ServeHTTP(response, req)
