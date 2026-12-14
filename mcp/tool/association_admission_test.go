@@ -29,7 +29,7 @@ func TestAssociationDeltaOnlyHandlerAdmission(t *testing.T) {
 	plan, err := NewCompiler().Compile(Input{Component: spec.Key{Kind: spec.KindComponent, Scope: "test", Name: "deltaOnly"}, Contract: contract, Exposure: &spec.MCPExposure{Name: "updates", Kind: spec.MCPExposureTool, PrimitivePairs: []spec.MCPPrimitivePair{{Path: "body", Add: "ids", Remove: "remove"}}}})
 	require.NoError(t, err)
 	props := schemaObjectNode(plan.Metadata().InputSchema.Properties["body"])["properties"].(map[string]any)
-	for _, companion := range []string{"memberIdsToBeAdded", "memberIdsToBeDeleted", "idsToBeAdded", "idsToBeDeleted", "other"} {
+	for _, companion := range []string{"memberIdsToAdd", "memberIdsToDelete", "idsToAdd", "idsToDelete", "other"} {
 		require.Contains(t, props, companion)
 	}
 	called := 0
@@ -49,7 +49,7 @@ func TestAssociationDeltaOnlyHandlerAdmission(t *testing.T) {
 			require.NotContains(t, props, hidden)
 		})
 		t.Run("admission/"+hidden, func(t *testing.T) {
-			for _, args := range []map[string]any{{hidden: []any{}}, {hidden: nil, "idsToBeAdded": []any{2}}} {
+			for _, args := range []map[string]any{{hidden: []any{}}, {hidden: nil, "idsToAdd": []any{2}}} {
 				rpcErr := call(args)
 				require.NotNil(t, rpcErr)
 				require.EqualValues(t, -32602, rpcErr.Code)
@@ -59,16 +59,16 @@ func TestAssociationDeltaOnlyHandlerAdmission(t *testing.T) {
 		})
 	}
 	require.Zero(t, called)
-	require.Nil(t, call(map[string]any{"memberIdsToBeDeleted": []any{2}, "idsToBeAdded": []any{1}, "other": []any{3}}))
+	require.Nil(t, call(map[string]any{"memberIdsToDelete": []any{2}, "idsToAdd": []any{1}, "other": []any{3}}))
 	require.Equal(t, 1, called)
 }
 
 func TestAssociationDeltaOnlyCompanionFoldCollision(t *testing.T) {
 	type row struct {
 		Links []*associationTestLink `association:"collection=memberIds,member=CreativeId"`
-		Other []int                  `json:"other" format:"inputNames=MEMBERIDSTOBEADDED,inputNamesCase=fold"`
+		Other []int                  `json:"other" format:"inputNames=MEMBERIDSTOADD,inputNamesCase=fold"`
 	}
 	type input struct{ Body *row }
 	_, err := compileAssociationTest(t, reflect.TypeFor[input]())
-	require.ErrorContains(t, err, "memberIdsToBeAdded")
+	require.ErrorContains(t, err, "memberIdsToAdd")
 }

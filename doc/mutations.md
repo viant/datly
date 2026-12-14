@@ -1039,7 +1039,7 @@ tag(creative,'association:"collection=creativeIds,member=CreativeId"')
 For a caller with access to the tagged relation and member, the MCP tool accepts both lists in a single request. Within the order object, a request can supply:
 
 ```json
-{"id":17,"creativeIdsToBeAdded":[42],"creativeIdsToBeDeleted":[31]}
+{"id":17,"creativeIdsToAdd":[42],"creativeIdsToDelete":[31]}
 ```
 
 Omitted siblings are preserved. Adding an existing member or removing an absent member produces no association write. An ID appearing in both lists makes the request ambiguous and is rejected. The generated companions apply only to MCP inputs. The ordinary REST collection and its existing omission policy retain their declared behavior.
