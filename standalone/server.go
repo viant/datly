@@ -142,6 +142,15 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 	if err := options.Config.Validate(); err != nil {
 		return nil, err
 	}
+	if len(options.Config.MessageBus) != 0 {
+		if options.InvocationMessageBus != nil {
+			return nil, fmt.Errorf("MessageBus configuration and InvocationMessageBus are mutually exclusive")
+		}
+		options.InvocationMessageBus, err = newAWSMessageBus(options.Config.MessageBus)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if options.Config.Jobs != nil && (options.Async == nil || options.Async.Authorize == nil) {
 		return nil, fmt.Errorf("standalone Jobs requires linked Async.Authorize; no default authorization is installed")
 	}

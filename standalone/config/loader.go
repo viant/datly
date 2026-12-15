@@ -99,6 +99,9 @@ func (l Loader) Load(ctx context.Context, location string) (*Config, error) {
 		}
 		c.Connectors = append(c.Connectors, dependencies.Connectors...)
 		c.CacheProviders = append(c.CacheProviders, dependencies.CacheProviders...)
+		if err := mergeMessageBus(&c.MessageBus, dependencies.MessageBus); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	c.Caches, err = namedCaches(c.Caches, c.CacheProviders)
@@ -111,6 +114,9 @@ func (l Loader) Load(ctx context.Context, location string) (*Config, error) {
 		return nil, err
 	}
 	if err := resolved.validateCaches(); err != nil {
+		return nil, err
+	}
+	if err := resolved.validateMessageBus(); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -164,6 +170,7 @@ func (l Loader) decode(ctx context.Context, location string, target any) error {
 }
 
 type dependencyDocument struct {
+	MessageBus     map[string]MessageBusDestination
 	Connectors     []connector.Config
 	Caches         map[string]*spec.CacheSettings
 	CacheProviders []*CacheProvider
@@ -203,6 +210,9 @@ func (l Loader) dependencies(ctx context.Context, location string) (*dependencyD
 			return nil, err
 		}
 		result.Connectors = append(result.Connectors, document.Connectors...)
+		if err := mergeMessageBus(&result.MessageBus, document.MessageBus); err != nil {
+			return nil, err
+		}
 		caches, err := namedCaches(document.Caches, document.CacheProviders)
 		if err != nil {
 			return nil, err

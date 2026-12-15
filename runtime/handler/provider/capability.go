@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"context"
+	"reflect"
+
 	"github.com/viant/bindly/locator"
 	rhandler "github.com/viant/datly/runtime/handler"
 )
@@ -18,8 +21,20 @@ func Capabilities(capabilities rhandler.InvocationCapabilities) []locator.Provid
 	if hasValue(capabilities.Validator) {
 		result = append(result, Static(rhandler.ValidatorCapabilityKey, capabilities.Validator))
 	}
-	if hasValue(capabilities.MessageBus) {
-		result = append(result, Static(rhandler.MessageBusCapabilityKey, capabilities.MessageBus))
+	if bus := capabilities.MessageBus; hasValue(bus) {
+		result = append(result, Named(string(rhandler.MessageBusCapabilityKey), func(_ context.Context, _ reflect.Type, name string) (any, bool, error) {
+			if name == "" {
+				return bus, true, nil
+			}
+			resolver, ok := bus.(interface {
+				Destination(string) (rhandler.MessageBusService, bool)
+			})
+			if !ok {
+				return nil, false, nil
+			}
+			destination, found := resolver.Destination(name)
+			return destination, found && hasValue(destination), nil
+		}))
 	}
 	if hasValue(capabilities.Connector) {
 		result = append(result, Static(rhandler.ConnectorCapabilityKey, capabilities.Connector))
