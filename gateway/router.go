@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/viant/afs"
 	ahttp "github.com/viant/afs/adapter/http"
 	"github.com/viant/afs/storage"
@@ -13,17 +14,23 @@ import (
 	"github.com/viant/datly/gateway/router/openapi/openapi3"
 	"github.com/viant/datly/gateway/runtime/meta"
 	"github.com/viant/datly/gateway/warmup"
+	"github.com/viant/datly/internal/requesttrace"
 	"github.com/viant/datly/repository"
 	"github.com/viant/datly/repository/contract"
+	"github.com/viant/datly/repository/locator/component/dispatcher"
 	"github.com/viant/datly/repository/path"
 	"github.com/viant/datly/service/operator"
 	"github.com/viant/datly/service/session"
+	"github.com/viant/datly/shared/logging"
 	"github.com/viant/datly/view"
 	vcontext "github.com/viant/datly/view/context"
+	"github.com/viant/datly/view/state/kind/locator"
 	"github.com/viant/gmetric"
 	serverproto "github.com/viant/mcp-protocol/server"
 	"github.com/viant/xdatly/handler/async"
+	"github.com/viant/xdatly/handler/logger"
 	hstate "github.com/viant/xdatly/handler/state"
+	"time"
 
 	"net/http"
 	"net/url"
@@ -33,16 +40,19 @@ import (
 
 type (
 	Router struct {
-		routeMatcher  *matcher.Matcher
-		apiKeyMatcher *matcher.Matcher
-		repository    *repository.Service
-		operator      *operator.Service
-		config        *Config
-		OpenAPIInfo   openapi3.Info
-		metrics       *gmetric.Service
-		statusHandler http.Handler
-		paths         []*contract.Path
-		mcpRegistry   *serverproto.Registry
+		authorization           *authorizationGate
+		authorizationDispatcher contract.Dispatcher
+		routeMatcher            *matcher.Matcher
+		apiKeyMatcher           *matcher.Matcher
+		repository              *repository.Service
+		operator                *operator.Service
+		config                  *Config
+		logger                  logger.Logger
+		OpenAPIInfo             openapi3.Info
+		metrics                 *gmetric.Service
+		statusHandler           http.Handler
+		paths                   []*contract.Path
+		mcpRegistry             *serverproto.Registry
 	}
 
 	AvailableRoutesError struct {
@@ -78,8 +88,27 @@ func NewRouter(ctx context.Context, components *repository.Service, config *Conf
 		operator:      operator.New(),
 		apiKeyMatcher: newApiKeyMatcher(config.APIKeys),
 		mcpRegistry:   mcpRegistry,
+		logger:        logging.New(logging.INFO, nil),
+		OpenAPIInfo: openapi3.Info{
+			Title:   "Datly API",
+			Version: config.Version,
+		},
 	}
-	return r, r.init(ctx)
+	gate, err := config.authorizationGate()
+	if err != nil {
+		return nil, err
+	}
+	r.authorization = gate
+	if gate != nil {
+		r.authorizationDispatcher = dispatcher.New(components.Registry(), components.Auth())
+	}
+	if err := r.init(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.validateAuthorizationRoutes(); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func newApiKeyMatcher(keys path.APIKeys) *matcher.Matcher {
@@ -113,11 +142,46 @@ func (r *Router) handleRoute(writer http.ResponseWriter, request *http.Request) 
 		return http.StatusForbidden, nil
 	}
 	aRoute, err := r.match(request.Method, request.URL.Path, request)
+	if r.authorization != nil {
+		started := time.Now()
+		if requesttrace.Current(request.Context()) == "" {
+			request = request.WithContext(requesttrace.Ensure(request.Context(), uuid.NewString()))
+		}
+		authorized, authErr := r.authorizeHTTP(request, aRoute)
+		if authErr != nil {
+			code := authorizationErrorStatus(authErr)
+			r.applyAuthorizationCORS(writer, request, aRoute)
+			if r.logger != nil {
+				r.logger.Warnc(request.Context(), "HTTP authorization failed", "phase", "authorization", "status", code, "elapsed", time.Since(started), "reqTraceId", requesttrace.Current(request.Context()))
+			}
+			return code, &authorizationFailure{code: code, cause: authErr}
+		}
+		request = authorized
+	}
 	if err != nil {
 		return http.StatusNotFound, err
 	}
 	errorStatusCode := aRoute.Handle(writer, request)
 	return errorStatusCode, nil
+}
+
+func (r *Router) applyAuthorizationCORS(writer http.ResponseWriter, request *http.Request, route *Route) {
+	origin := request.Header.Get("Origin")
+	if origin == "" || route == nil || !route.CanHandle(request) {
+		return
+	}
+	cors := route.cors
+	if cors == nil {
+		cors = r.config.CORS
+	}
+	if cors == nil {
+		return
+	}
+	writer.Header().Add("Vary", "Origin")
+	allowed := cors.OriginMap()
+	if allowed[origin] || allowed["*"] {
+		router.CorsHandler(request, cors)(writer)
+	}
 }
 
 var fs = afs.New()
@@ -154,8 +218,10 @@ func (r *Router) HandleJob(ctx context.Context, aJob *async.Job) error {
 	request := &http.Request{Method: aJob.Method, URL: URL, RequestURI: aPath.URI}
 	unmarshal := aComponent.UnmarshalFunc(request)
 	locatorOptions := append(aComponent.LocatorOptions(request, hstate.NewForm(), unmarshal))
+	locatorOptions = append(locatorOptions, locator.WithLogger(r.logger))
 	aSession := session.New(aComponent.View,
 		session.WithAuth(r.repository.Auth()),
+		session.WithLogger(r.logger),
 		session.WithComponent(aComponent),
 		session.WithLocatorOptions(locatorOptions...),
 		session.WithOperate(r.operator.Operate))
@@ -280,6 +346,13 @@ func (r *Router) PreCacheables(ctx context.Context, method string, uri string) (
 }
 
 func (r *Router) availableRoutesErr(statusCode int, err error) error {
+	if r == nil || r.config == nil || !r.config.ShouldShowAvailableRoutes() {
+		return &HttpError{
+			Code: statusCode,
+			Err:  err,
+		}
+	}
+
 	return &HttpError{
 		Code: statusCode,
 		Err: &AvailableRoutesError{
@@ -319,11 +392,39 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 
 	unique := map[string]bool{}
 	var openAPIs = map[string][]*repository.Provider{}
+	var allProviders []*repository.Provider
 	var optionsPaths = map[string][]*path.Path{}
+	authoredOptions := make(map[string]bool)
 	for _, anItem := range container.Items {
-		for _, aPath := range anItem.Paths {
+		for _, published := range anItem.Paths {
+			// Keep resolved route settings in this generation, separate from the
+			// repository entries that will be read for the next router.
+			current := *published
+			aPath := &current
 			if aPath.Internal {
+				if aPath.ContentURL == "" {
+					var apiKeys []*path.APIKey
+					if matched := r.config.APIKeys.Match(aPath.URI); matched != nil {
+						aPath.APIKey = matched
+						apiKeys = append(apiKeys, matched)
+					}
+					offset := len(routes)
+					provider, err := r.repository.Registry().LookupProvider(ctx, &aPath.Path)
+					if err != nil {
+						return nil, nil, fmt.Errorf("failed to locate component provider: %w", err)
+					}
+					routes = r.appendCacheWarmupRoute(routes, aPath, provider)
+					routes = r.appendCacheInvalidationRoute(routes, aPath, provider)
+					if len(apiKeys) > 0 {
+						for i := offset; i < len(routes); i++ {
+							routes[i].ApiKeys = apiKeys
+						}
+					}
+				}
 				continue
+			}
+			if aPath.Method == http.MethodOptions {
+				authoredOptions[aPath.URI] = true
 			}
 			var apiKeys []*path.APIKey
 			paths = append(paths, &aPath.Path)
@@ -342,7 +443,7 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 				}
 
 				r.EnsureCors(aPath)
-				aRoute := r.NewRouteHandler(router.New(aPath, provider, r.repository.Registry(), r.repository.Auth(), r.config.Version, r.config.Logging))
+				aRoute := r.NewRouteHandler(router.New(aPath, provider, r.repository.Registry(), r.repository.Auth(), r.config.Version, r.config.Logging, r.logger))
 				routes = append(routes, aRoute)
 				if aPath.Cors != nil {
 					optionsPaths[aPath.URI] = append(optionsPaths[aPath.URI], aPath)
@@ -366,26 +467,13 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 				//	}
 
 				if r.mcpRegistry != nil && aPath.HasMCPIntegration() {
-					if aPath.MCPResource {
-						if err = r.buildResourceIntegration(anItem, aPath, aRoute, provider); err != nil {
-							return nil, nil, fmt.Errorf("failed to build resource integration: %w", err)
-						}
-					}
-					if aPath.MCPTemplateResource {
-						if err = r.buildTemplateResourceIntegration(anItem, aPath, aRoute, provider); err != nil {
-							return nil, nil, fmt.Errorf("failed to build template resource integration: %w", err)
-						}
-					}
-					if aPath.MCPTool {
-						if err = r.buildToolsIntegration(anItem, aPath, aRoute, provider); err != nil {
-							return nil, nil, fmt.Errorf("failed to build tool integration: %w", err)
-						}
-					}
+					r.buildMCPIntegrations(ctx, anItem, aPath, aRoute, provider)
 				}
 
 				routes = append(routes, r.NewViewMetaHandler(r.routeURL(r.config.Meta.ViewURI, aPath.URI), provider))
 				key := r.routeURL(r.config.Meta.OpenApiURI, aPath.URI)
 				openAPIs[key] = append(openAPIs[key], provider)
+				allProviders = append(allProviders, provider)
 
 				if !unique[aPath.URI] {
 					unique[aPath.URI] = true
@@ -395,10 +483,8 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 					routes = append(routes, r.NewMetricRoute(r.metricURL(r.config.Meta.MetricURI, aPath.URI)))
 				}
 
-				//TODO extend path.Path with cache info to pre exract cacheable view
-				//if views := router.ExtractCacheableViews(route); len(views) > 0 {
-				//	routes = append(routes, r.NewWarmupRoute(r.routeURL(r.config.APIPrefix, r.config.Build.CacheWarmURI, route.URI), route))
-				//}
+				routes = r.appendCacheWarmupRoute(routes, aPath, provider)
+				routes = r.appendCacheInvalidationRoute(routes, aPath, provider)
 			}
 			if len(apiKeys) > 0 { //update keys to all path derived routes
 				for i := offset; i < len(routes); i++ {
@@ -415,9 +501,17 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 		routes = append(routes, r.NewOpenAPIRoute(key, r.repository, providers...))
 	}
 
-	for uri, paths := range optionsPaths {
-		routes = append(routes, r.NewOptionsRoute(uri, paths))
+	if strings.TrimSpace(r.config.Meta.OpenApiURI) != "" {
+		routes = append(routes, r.NewOpenAPIAggregateRoute(r.config.Meta.OpenApiURI, r.repository, allProviders...))
+		if strings.TrimSpace(r.config.Meta.DocURI) != "" {
+			routes = append(routes, r.NewOpenAPIDocRoute(r.config.Meta.DocURI, r.config.Meta.OpenApiURI))
+		}
+	}
 
+	for uri, paths := range optionsPaths {
+		if !authoredOptions[uri] {
+			routes = append(routes, r.NewOptionsRoute(uri, paths))
+		}
 	}
 
 	if r.statusHandler != nil {
@@ -428,6 +522,9 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 		routes,
 		r.NewConfigRoute(),
 	)
+	if strings.TrimSpace(r.config.Meta.MetricURI) != "" {
+		routes = append(routes, r.NewGlobalMetricRoutes(r.config.Meta.MetricURI)...)
+	}
 
 	matchables := make([]matcher.Matchable, 0, len(routes))
 	for _, route := range routes {
@@ -435,6 +532,42 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 	}
 	return matcher.NewMatcher(matchables), paths, nil
 }
+
+// buildMCPIntegrations isolates component initialization failures to the MCP
+// integration that depends on them. The HTTP route remains registered and can
+// report its own datasource error when called, while unrelated routes and MCP
+// tools remain available.
+func (r *Router) buildMCPIntegrations(ctx context.Context, item *path.Item, aPath *path.Path, aRoute *Route, provider *repository.Provider) {
+	build := func(kind string, enabled bool, register func() error) {
+		if !enabled {
+			return
+		}
+		if integrationErr := register(); integrationErr != nil && r.logger != nil {
+			r.logger.Warnc(ctx, "skipping unavailable MCP integration", "kind", kind, "method", aPath.Method, "uri", aPath.URI, "error", integrationErr)
+		}
+	}
+
+	build("resource", aPath.MCPResource, func() error {
+		return r.buildResourceIntegration(item, aPath, aRoute, provider)
+	})
+	build("template_resource", aPath.MCPTemplateResource, func() error {
+		return r.buildTemplateResourceIntegration(item, aPath, aRoute, provider)
+	})
+	build("tool", aPath.MCPTool || len(aPath.MCPRoutes) > 0, func() error {
+		return r.buildToolsIntegration(item, aPath, aRoute, provider)
+	})
+}
+
+func (r *Router) appendCacheWarmupRoute(routes []*Route, aPath *path.Path, provider *repository.Provider) []*Route {
+	if aPath.Method != http.MethodGet {
+		return routes
+	}
+	if strings.TrimSpace(r.config.Meta.CacheWarmURI) == "" {
+		return routes
+	}
+	return append(routes, r.NewWarmupRoute(r.routeURL(r.config.Meta.CacheWarmURI, aPath.URI), provider))
+}
+
 func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 	if !strings.HasSuffix(aPath.Path.URI, "/") && !strings.HasSuffix(aPath.Path.URI, "*") {
 		aPath.Path.URI += "/"
@@ -459,6 +592,7 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 	}
 
 	defaultRoute := &Route{Path: &aPath.Path,
+		cors: aPath.Cors,
 		MCP:  &aPath.ModelContextProtocol,
 		Meta: &aPath.Meta,
 		Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
@@ -481,7 +615,11 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 		}}
 	result = append(result, defaultRoute)
 	aWildcardPath := wildcardPath(aPath)
-	route := &Route{Path: &aWildcardPath.Path, Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
+	var cors *path.Cors
+	if aPath.Cors != nil {
+		cors = r.combineCors(aPath)
+	}
+	route := &Route{Path: &aWildcardPath.Path, cors: cors, Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
 		request := req.Clone(ctx)
 		if index := strings.Index(request.URL.Path, pathURI); index != -1 {
 			URI := request.RequestURI[index+len(pathURI)+1:]
@@ -490,8 +628,7 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 		}
 
 		fileSever.ServeHTTP(response, request)
-		if aPath.Cors != nil {
-			cors := r.EnsureCors(aPath)
+		if cors != nil {
 			router.CorsHandler(req, cors)(response)
 		}
 	}}
@@ -514,54 +651,55 @@ func (r *Router) addIndexRoute(indexContentURL string, result []*Route) []*Route
 }
 
 func (r *Router) NewOptionsRoute(uri string, paths []*path.Path) *Route {
+	cors := r.combineCors(paths...)
 	return &Route{
-		Path: &contract.Path{
-			URI:    uri,
-			Method: http.MethodOptions,
-		},
-		Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
-			cors := r.EnsureCors(paths...)
+		Path:               contract.NewPath(http.MethodOptions, uri),
+		cors:               cors,
+		generatedPreflight: true,
+		Handler: func(_ context.Context, response http.ResponseWriter, req *http.Request) {
 			router.CorsHandler(req, cors)(response)
 		},
 	}
 }
 
 func (r *Router) EnsureCors(paths ...*path.Path) *path.Cors {
+	cors := r.combineCors(paths...)
+	for _, aPath := range paths {
+		aPath.Cors = cors
+	}
+	return cors
+}
+
+func (r *Router) combineCors(paths ...*path.Path) *path.Cors {
 	allowedMethods := []string{}
 	cors := &path.Cors{AllowMethods: &allowedMethods}
-
+	seenMethods := map[string]bool{}
 	for _, aPath := range paths {
-		if aPath.Cors == nil {
-			aPath.Cors = &path.Cors{}
+		var settings path.Cors
+		if aPath.Cors != nil {
+			settings = *aPath.Cors
 		}
-
-		if r.config.CORS != nil {
-			aPath.Cors.Inherit(r.config.CORS)
+		settings.Inherit(r.config.CORS)
+		if settings.AllowCredentials != nil {
+			cors.AllowCredentials = settings.AllowCredentials
 		}
-		if aPath.Cors.AllowCredentials != nil {
-			cors.AllowCredentials = aPath.Cors.AllowCredentials
+		if settings.AllowHeaders != nil {
+			cors.AllowHeaders = settings.AllowHeaders
 		}
-		if aPath.Cors.AllowHeaders != nil {
-			cors.AllowHeaders = aPath.Cors.AllowHeaders
+		if settings.ExposeHeaders != nil {
+			cors.ExposeHeaders = settings.ExposeHeaders
 		}
-		if aPath.Cors.ExposeHeaders != nil {
-			cors.ExposeHeaders = aPath.Cors.ExposeHeaders
-		}
-		if aPath.Cors.AllowMethods != nil {
-			var prevMethods = map[string]bool{}
-			for _, prevMethod := range *cors.AllowMethods {
-				prevMethods[prevMethod] = true
-			}
-			for _, method := range *aPath.Cors.AllowMethods {
-				if !prevMethods[method] {
-					*cors.AllowMethods = append(*cors.AllowMethods, method)
+		if settings.AllowMethods != nil {
+			for _, method := range *settings.AllowMethods {
+				if !seenMethods[method] {
+					allowedMethods = append(allowedMethods, method)
+					seenMethods[method] = true
 				}
 			}
 		}
-		if aPath.Cors.AllowOrigins != nil {
-			cors.AllowOrigins = aPath.Cors.AllowOrigins
+		if settings.AllowOrigins != nil {
+			cors.AllowOrigins = settings.AllowOrigins
 		}
-		aPath.Cors = cors
 	}
 	return cors
 }

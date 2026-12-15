@@ -34,7 +34,10 @@ type (
 		auth             *auth.Service
 		plugins          *plugin.Service
 		refreshFrequency time.Duration
+		refreshDisabled  bool
 		options          *Options
+		registeredItems  int
+		syncMux          sync.Mutex
 	}
 
 	snapshot struct {
@@ -68,6 +71,11 @@ func (s *Service) Container() *path.Container {
 // SyncChanges checks if resource, plugin or components have changes
 // if so it would increase individual or all component/paths version number resulting in lazy reload
 func (s *Service) SyncChanges(ctx context.Context) (bool, error) {
+	if s == nil || s.refreshDisabled {
+		return false, nil
+	}
+	s.syncMux.Lock()
+	defer s.syncMux.Unlock()
 	now := time.Now()
 	//fmt.Printf("[INFO] sync changes started\n")
 	snap := &snapshot{}
@@ -90,19 +98,30 @@ func (s *Service) SyncChanges(ctx context.Context) (bool, error) {
 		snap.group.Add(1)
 		go func() {
 			defer snap.group.Done()
-			routesLen := len(s.paths.Container.Items)
-			_, err := s.paths.SyncChanges(ctx) //modification changes should not trigger reset,
-			// but adding or removing should
-			snap.addStatus(routesLen != len(s.paths.Container.Items), err)
+			_, err := s.paths.SyncChanges(ctx)
+			snap.addStatus(false, err)
 		}()
 	}
 	snap.group.Wait()
+	if err := snap.error(); err != nil {
+		return false, err
+	}
+	items := s.paths.GetPaths().Items
+	if len(items) > s.registeredItems {
+		providers, err := s.componentProviders(ctx, items[s.registeredItems:])
+		if err != nil {
+			return false, err
+		}
+		s.registry.addProviders(providers)
+		s.registeredItems = len(items)
+		snap.majorChange = true
+	}
 	if snap.majorChange {
 		s.paths.IncreaseVersion()
 	}
 
 	//fmt.Printf("[INFO] sync changes completed after: %s\n", time.Since(now))
-	return snap.majorChange, snap.error()
+	return snap.majorChange, nil
 }
 
 func (s *Service) init(ctx context.Context, options *Options) (err error) {
@@ -240,11 +259,22 @@ func (s *Service) lookupBus(name string, resources []string) (*mbus.Resource, er
 }
 
 func (s *Service) initComponentProviders(ctx context.Context) error {
-	paths := s.paths.GetPaths()
-	pathsLen := len(paths.Items)
+	items := s.paths.GetPaths().Items
+	providers, err := s.componentProviders(ctx, items)
+	if err == nil {
+		s.registry.SetProviders(providers)
+		s.registeredItems = len(items)
+	}
+	return err
+}
+
+func (s *Service) componentProviders(ctx context.Context, items []*path.Item) ([]*Provider, error) {
 	var providers []*Provider
-	for i := 0; i < pathsLen; i++ {
-		route := paths.Items[i]
+	var err error
+	for _, route := range items {
+		if route.SourceURL == "" {
+			continue
+		}
 		sourceURL := route.SourceURL
 		if url.IsRelative(sourceURL) {
 			sourceURL = url.Join(s.paths.URL, sourceURL)
@@ -259,10 +289,17 @@ func (s *Service) initComponentProviders(ctx context.Context) error {
 				return nil, fmt.Errorf("no component for path: %s", aPath.Path.Key())
 			})
 			providers = append(providers, provider)
+			providers, err = s.appendReportProvider(ctx, route, aPath, providers, provider)
+			if err != nil {
+				return nil, err
+			}
+			providers, err = s.appendCubeComposeProvider(ctx, route, aPath, providers, provider)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	s.registry.SetProviders(providers)
-	return nil
+	return providers, nil
 }
 
 func (s *Service) loadComponent(ctx context.Context, opts []Option, sourceURL string, aPath *path.Path) (*Component, error) {
@@ -346,6 +383,7 @@ func New(ctx context.Context, opts ...Option) (*Service, error) {
 	ret := &Service{
 		options:          options,
 		refreshFrequency: options.refreshFrequency,
+		refreshDisabled:  options.refreshDisabled,
 		resources:        options.resources,
 		extensions:       options.extensions,
 	}
