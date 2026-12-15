@@ -29,6 +29,7 @@ type (
 		mainRouter    *Router
 		cancelFn      context.CancelFunc
 		mux           sync.RWMutex
+		refreshMux    sync.Mutex
 		statusHandler http.Handler
 		mcpRegistry   *serverproto.Registry
 	}
@@ -70,7 +71,9 @@ func (r *Service) Router() (*Router, bool) {
 	if err := r.syncChanges(context.Background(), r.metrics, r.statusHandler, false); err != nil {
 		fmt.Printf("[ERROR] failed to sync changes: %v\n", err)
 	}
+	r.mux.RLock()
 	mainRouter := r.mainRouter
+	r.mux.RUnlock()
 	return mainRouter, mainRouter != nil
 }
 
@@ -214,6 +217,10 @@ func CommonURL(URLs ...string) (string, error) {
 }
 
 func (r *Service) syncChanges(ctx context.Context, metrics *gmetric.Service, statusHandler http.Handler, isFirst bool) error {
+	if !r.refreshMux.TryLock() {
+		return nil
+	}
+	defer r.refreshMux.Unlock()
 	changed, err := r.repository.SyncChanges(ctx)
 	if err != nil {
 		return err

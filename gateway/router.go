@@ -102,7 +102,13 @@ func NewRouter(ctx context.Context, components *repository.Service, config *Conf
 	if gate != nil {
 		r.authorizationDispatcher = dispatcher.New(components.Registry(), components.Auth())
 	}
-	return r, r.init(ctx)
+	if err := r.init(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.validateAuthorizationRoutes(); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func newApiKeyMatcher(keys path.APIKeys) *matcher.Matcher {
@@ -144,6 +150,7 @@ func (r *Router) handleRoute(writer http.ResponseWriter, request *http.Request) 
 		authorized, authErr := r.authorizeHTTP(request, aRoute)
 		if authErr != nil {
 			code := authorizationErrorStatus(authErr)
+			r.applyAuthorizationCORS(writer, request, aRoute)
 			if r.logger != nil {
 				r.logger.Warnc(request.Context(), "HTTP authorization failed", "phase", "authorization", "status", code, "elapsed", time.Since(started), "reqTraceId", requesttrace.Current(request.Context()))
 			}
@@ -156,6 +163,25 @@ func (r *Router) handleRoute(writer http.ResponseWriter, request *http.Request) 
 	}
 	errorStatusCode := aRoute.Handle(writer, request)
 	return errorStatusCode, nil
+}
+
+func (r *Router) applyAuthorizationCORS(writer http.ResponseWriter, request *http.Request, route *Route) {
+	origin := request.Header.Get("Origin")
+	if origin == "" || route == nil || !route.CanHandle(request) {
+		return
+	}
+	cors := route.cors
+	if cors == nil {
+		cors = r.config.CORS
+	}
+	if cors == nil {
+		return
+	}
+	writer.Header().Add("Vary", "Origin")
+	allowed := cors.OriginMap()
+	if allowed[origin] || allowed["*"] {
+		router.CorsHandler(request, cors)(writer)
+	}
 }
 
 var fs = afs.New()
@@ -368,8 +394,13 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 	var openAPIs = map[string][]*repository.Provider{}
 	var allProviders []*repository.Provider
 	var optionsPaths = map[string][]*path.Path{}
+	authoredOptions := make(map[string]bool)
 	for _, anItem := range container.Items {
-		for _, aPath := range anItem.Paths {
+		for _, published := range anItem.Paths {
+			// Keep resolved route settings in this generation, separate from the
+			// repository entries that will be read for the next router.
+			current := *published
+			aPath := &current
 			if aPath.Internal {
 				if aPath.ContentURL == "" {
 					var apiKeys []*path.APIKey
@@ -391,6 +422,9 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 					}
 				}
 				continue
+			}
+			if aPath.Method == http.MethodOptions {
+				authoredOptions[aPath.URI] = true
 			}
 			var apiKeys []*path.APIKey
 			paths = append(paths, &aPath.Path)
@@ -475,8 +509,9 @@ func (r *Router) newMatcher(ctx context.Context) (*matcher.Matcher, []*contract.
 	}
 
 	for uri, paths := range optionsPaths {
-		routes = append(routes, r.NewOptionsRoute(uri, paths))
-
+		if !authoredOptions[uri] {
+			routes = append(routes, r.NewOptionsRoute(uri, paths))
+		}
 	}
 
 	if r.statusHandler != nil {
@@ -557,6 +592,7 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 	}
 
 	defaultRoute := &Route{Path: &aPath.Path,
+		cors: aPath.Cors,
 		MCP:  &aPath.ModelContextProtocol,
 		Meta: &aPath.Meta,
 		Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
@@ -579,7 +615,11 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 		}}
 	result = append(result, defaultRoute)
 	aWildcardPath := wildcardPath(aPath)
-	route := &Route{Path: &aWildcardPath.Path, Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
+	var cors *path.Cors
+	if aPath.Cors != nil {
+		cors = r.combineCors(aPath)
+	}
+	route := &Route{Path: &aWildcardPath.Path, cors: cors, Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
 		request := req.Clone(ctx)
 		if index := strings.Index(request.URL.Path, pathURI); index != -1 {
 			URI := request.RequestURI[index+len(pathURI)+1:]
@@ -588,8 +628,7 @@ func (r *Router) NewContentRoute(aPath *path.Path) []*Route {
 		}
 
 		fileSever.ServeHTTP(response, request)
-		if aPath.Cors != nil {
-			cors := r.EnsureCors(aPath)
+		if cors != nil {
 			router.CorsHandler(req, cors)(response)
 		}
 	}}
@@ -612,54 +651,55 @@ func (r *Router) addIndexRoute(indexContentURL string, result []*Route) []*Route
 }
 
 func (r *Router) NewOptionsRoute(uri string, paths []*path.Path) *Route {
+	cors := r.combineCors(paths...)
 	return &Route{
-		Path: &contract.Path{
-			URI:    uri,
-			Method: http.MethodOptions,
-		},
-		Handler: func(ctx context.Context, response http.ResponseWriter, req *http.Request) {
-			cors := r.EnsureCors(paths...)
+		Path:               contract.NewPath(http.MethodOptions, uri),
+		cors:               cors,
+		generatedPreflight: true,
+		Handler: func(_ context.Context, response http.ResponseWriter, req *http.Request) {
 			router.CorsHandler(req, cors)(response)
 		},
 	}
 }
 
 func (r *Router) EnsureCors(paths ...*path.Path) *path.Cors {
+	cors := r.combineCors(paths...)
+	for _, aPath := range paths {
+		aPath.Cors = cors
+	}
+	return cors
+}
+
+func (r *Router) combineCors(paths ...*path.Path) *path.Cors {
 	allowedMethods := []string{}
 	cors := &path.Cors{AllowMethods: &allowedMethods}
-
+	seenMethods := map[string]bool{}
 	for _, aPath := range paths {
-		if aPath.Cors == nil {
-			aPath.Cors = &path.Cors{}
+		var settings path.Cors
+		if aPath.Cors != nil {
+			settings = *aPath.Cors
 		}
-
-		if r.config.CORS != nil {
-			aPath.Cors.Inherit(r.config.CORS)
+		settings.Inherit(r.config.CORS)
+		if settings.AllowCredentials != nil {
+			cors.AllowCredentials = settings.AllowCredentials
 		}
-		if aPath.Cors.AllowCredentials != nil {
-			cors.AllowCredentials = aPath.Cors.AllowCredentials
+		if settings.AllowHeaders != nil {
+			cors.AllowHeaders = settings.AllowHeaders
 		}
-		if aPath.Cors.AllowHeaders != nil {
-			cors.AllowHeaders = aPath.Cors.AllowHeaders
+		if settings.ExposeHeaders != nil {
+			cors.ExposeHeaders = settings.ExposeHeaders
 		}
-		if aPath.Cors.ExposeHeaders != nil {
-			cors.ExposeHeaders = aPath.Cors.ExposeHeaders
-		}
-		if aPath.Cors.AllowMethods != nil {
-			var prevMethods = map[string]bool{}
-			for _, prevMethod := range *cors.AllowMethods {
-				prevMethods[prevMethod] = true
-			}
-			for _, method := range *aPath.Cors.AllowMethods {
-				if !prevMethods[method] {
-					*cors.AllowMethods = append(*cors.AllowMethods, method)
+		if settings.AllowMethods != nil {
+			for _, method := range *settings.AllowMethods {
+				if !seenMethods[method] {
+					allowedMethods = append(allowedMethods, method)
+					seenMethods[method] = true
 				}
 			}
 		}
-		if aPath.Cors.AllowOrigins != nil {
-			cors.AllowOrigins = aPath.Cors.AllowOrigins
+		if settings.AllowOrigins != nil {
+			cors.AllowOrigins = settings.AllowOrigins
 		}
-		aPath.Cors = cors
 	}
 	return cors
 }

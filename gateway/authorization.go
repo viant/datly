@@ -15,7 +15,7 @@ import (
 )
 
 // AuthorizationConfig opts all HTTP dispatch into a default authz policy.
-// Overrides select policies for existing component route templates or exact paths.
+// Overrides select policies for registered route templates or exact paths.
 // Exclusions are exact method/path pairs, never prefixes or templates.
 type AuthorizationConfig struct {
 	Provider      string                  `json:"Provider" yaml:"Provider"`
@@ -151,6 +151,41 @@ func validAuthorizationMatch(ref AuthorizationMatch, exact bool) error {
 	return nil
 }
 
+func (r *Router) validateAuthorizationRoutes() error {
+	gate := r.authorization
+	if gate == nil {
+		return nil
+	}
+	for ref := range gate.overrides {
+		if !r.matchesAuthorizationRoute(ref) {
+			return fmt.Errorf("authorization override %s does not match a registered route", ref)
+		}
+	}
+	for ref := range gate.exclude {
+		if !r.matchesAuthorizationRoute(ref) {
+			return fmt.Errorf("authorization exclusion %s does not match a registered route", ref)
+		}
+	}
+	return nil
+}
+
+func (r *Router) matchesAuthorizationRoute(ref AuthorizationMatch) bool {
+	uri, err := url.ParseRequestURI(ref.Path)
+	if err != nil {
+		return false
+	}
+	routes := r.routeMatcher.MatchAll(ref.Method, uri.Path)
+	if !strings.ContainsAny(ref.Path, "{}*") {
+		return len(routes) > 0
+	}
+	for _, route := range routes {
+		if route.URI() == ref.Path {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Router) authorizeHTTP(req *http.Request, route *Route) (*http.Request, error) {
 	g := h.authorization
 	if g == nil {
@@ -160,19 +195,24 @@ func (h *Router) authorizeHTTP(req *http.Request, route *Route) (*http.Request, 
 	if g.exclude[ref] {
 		return req, nil
 	}
-	name := g.defaultPolicy
-	// Literal bindings are exact. Parameterized bindings use the owning router.
-	if selected := g.overrides[ref]; selected != "" {
-		name = selected
-	} else if route != nil && route.Path != nil {
-		if selected := g.overrides[AuthorizationMatch{Method: route.Path.Method, Path: route.Path.URI}]; selected != "" {
-			name = selected
-		}
-	}
-	policy := g.policies[name]
 	if err := req.Context().Err(); err != nil {
 		return req, err
 	}
+	// Prefer an exact request selector, then the matched route template.
+	name := g.overrides[ref]
+	if name == "" && route != nil && route.Path != nil {
+		name = g.overrides[AuthorizationMatch{Method: route.Path.Method, Path: route.Path.URI}]
+	}
+	if name == "" {
+		// Browser preflights do not carry the credentials of the application request.
+		// Only Datly's generated CORS handler can bypass the default policy here.
+		if route != nil && route.generatedPreflight &&
+			req.Header.Get("Origin") != "" && req.Header.Get("Access-Control-Request-Method") != "" {
+			return req, nil
+		}
+		name = g.defaultPolicy
+	}
+	policy := g.policies[name]
 	if policy.Mode == "deny" {
 		return req, authz.ErrDenied
 	}

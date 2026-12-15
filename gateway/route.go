@@ -29,14 +29,16 @@ const (
 
 type (
 	Route struct {
-		Path          *contract.Path
-		MCP           *contract.ModelContextProtocol
-		Meta          *contract.Meta
-		Kind          int
-		ApiKeys       []*path.APIKey
-		Providers     []*repository.Provider
-		NewMultiRoute func(routes []*contract.Path) *Route                                       `json:"-"`
-		Handler       func(ctx context.Context, response http.ResponseWriter, req *http.Request) `json:"-"`
+		Path               *contract.Path
+		MCP                *contract.ModelContextProtocol
+		Meta               *contract.Meta
+		Kind               int
+		cors               *path.Cors
+		generatedPreflight bool
+		ApiKeys            []*path.APIKey
+		Providers          []*repository.Provider
+		NewMultiRoute      func(routes []*contract.Path) *Route                                       `json:"-"`
+		Handler            func(ctx context.Context, response http.ResponseWriter, req *http.Request) `json:"-"`
 		logging.Config
 		Version string
 
@@ -115,6 +117,7 @@ func (r *Router) NewRouteHandler(handler *router.Handler) *Route {
 	}
 	route := &Route{
 		Path:      &handler.Path.Path,
+		cors:      handler.Path.Cors,
 		MCP:       &handler.Path.ModelContextProtocol,
 		Meta:      &handler.Path.Meta,
 		Providers: []*repository.Provider{handler.Provider},

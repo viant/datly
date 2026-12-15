@@ -79,6 +79,7 @@ func TestAuthorizationNativeReaderDispatch(t *testing.T) {
 	require.NoError(t, err)
 	repo.Registry().Register(component)
 	config := authorizationFixture()
+	config.Authorization.Overrides = nil
 	require.NoError(t, config.Init(ctx))
 	config.AuthorizationProviders = map[string]AuthorizationProvider{"identity": func(ctx context.Context, r *http.Request) (context.Context, authz.Facts, error) {
 		result, err := AuthorizationComponentInvoker(ctx).Dispatch(ctx, contract.NewPath("GET", "/internal/identity"))

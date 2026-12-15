@@ -18,6 +18,7 @@ func TestAuthorizationFrameworkRoutesAndFailedRebuild(t *testing.T) {
 	repo, err := repository.New(ctx, repository.WithComponentURL(""), repository.WithNoPlugin(), repository.WithRefreshDisabled(true))
 	require.NoError(t, err)
 	config := authorizationFixture()
+	config.Authorization.Overrides = nil
 	require.NoError(t, config.Init(ctx))
 	calls := 0
 	config.AuthorizationProviders = map[string]AuthorizationProvider{"identity": func(ctx context.Context, _ *http.Request) (context.Context, authz.Facts, error) {
@@ -52,6 +53,7 @@ func BenchmarkAuthorizationHTTP(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			config := authorizationFixture()
 			config.Authorization.Exclude = nil
+			config.Authorization.Overrides = nil
 			config.Authorization.Policies["reader"] = authz.Policy{Mode: "protected", Rule: &authz.Rule{Kind: "subject", Value: "*"}}
 			config.AuthorizationProviders = map[string]AuthorizationProvider{"identity": func(ctx context.Context, _ *http.Request) (context.Context, authz.Facts, error) {
 				return ctx, authz.Facts{Subject: "user", Tenant: "tenant", Issuer: "fixture", ValidUntil: time.Now().Add(time.Hour)}, nil

@@ -40,6 +40,9 @@ func authorizationRouter(t *testing.T, c *Config, executed *atomic.Int32) *Route
 	require.NoError(t, c.Init(context.Background()))
 	repo, err := repository.New(context.Background(), repository.WithComponentURL(""), repository.WithNoPlugin(), repository.WithRefreshDisabled(true))
 	require.NoError(t, err)
+	component, err := repository.NewComponent(contract.NewPath(http.MethodGet, "/items/{id}"))
+	require.NoError(t, err)
+	repo.Register(component)
 	r, err := NewRouter(context.Background(), repo, c, gmetric.New(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }), nil)
 	require.NoError(t, err)
 	// Keep framework routes from the real router; add test business handlers through
