@@ -75,7 +75,7 @@ func TestAssociationDeltaScopedSQLite(t *testing.T) {
 				in := &associationInput{}
 				sqLoadCurrent(t, ctx, db, &in.CurrentRows, &in.CurrentChildren)
 				args := map[string]any{"data": []any{map[string]any{
-					"id": 1, "labelsToBeAdded": []any{"new", "keep"}, "labelsToBeDeleted": []any{"old", "absent"},
+					"id": 1, "labelsToAdd": []any{"new", "keep"}, "labelsToDelete": []any{"old", "absent"},
 				}}}
 				request, scope, err := plan.AssociationScope(ctx, args)
 				require.NoError(t, err)

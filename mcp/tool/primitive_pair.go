@@ -42,7 +42,7 @@ func compilePrimitivePairs(hidden *[]hiddenAssociationMember, config []spec.MCPP
 			}
 			node := s.Properties[arg.publicName]
 			visibility := representationVisibility(arg.representation, caseFormat)
-			rule := primitivePair{parents: []associationStep{associationArgumentStep(arg)}, names: [2]string{caseFormattedFallback(reflect.StructField{}, pair.Add+"ToBeAdded", caseFormat), caseFormattedFallback(reflect.StructField{}, pair.Add+"ToBeDeleted", caseFormat)}}
+			rule := primitivePair{parents: []associationStep{associationArgumentStep(arg)}, names: [2]string{caseFormattedFallback(reflect.StructField{}, pair.Add+"ToAdd", caseFormat), caseFormattedFallback(reflect.StructField{}, pair.Add+"ToDelete", caseFormat)}}
 			visible, err := rule.compile(hidden, arg.sourceType, visibility, node, path[1:], pair)
 			if err != nil {
 				return nil, err

@@ -46,13 +46,13 @@ func TestAssociationNamedBody(t *testing.T) {
 	props := schemaObjectNode(plan.Metadata().InputSchema.Properties["body"])["properties"].(map[string]any)
 	orderProps := schemaObjectNode(props["orders"].(map[string]any))["properties"].(map[string]any)
 	require.NotContains(t, orderProps, "creatives")
-	require.Contains(t, orderProps, "creativeIdsToBeAdded")
-	require.Contains(t, orderProps, "creativeIdsToBeDeleted")
-	member := orderProps["creativeIdsToBeAdded"].(map[string]any)["items"].(map[string]any)
+	require.Contains(t, orderProps, "creativeIdsToAdd")
+	require.Contains(t, orderProps, "creativeIdsToDelete")
+	member := orderProps["creativeIdsToAdd"].(map[string]any)["items"].(map[string]any)
 	require.Equal(t, "integer", member["type"])
 	adds := []any{json.Number("9223372036854775807"), json.Number("9223372036854775807")}
-	order := map[string]any{"creativeIdsToBeAdded": adds, "creativeIdsToBeDeleted": []any{float64(5)}}
-	args := map[string]any{"body": map[string]any{"orders": []any{order, map[string]any{"creativeIdsToBeDeleted": []any{}}, map[string]any{}}}}
+	order := map[string]any{"creativeIdsToAdd": adds, "creativeIdsToDelete": []any{float64(5)}}
+	args := map[string]any{"body": map[string]any{"orders": []any{order, map[string]any{"creativeIdsToDelete": []any{}}, map[string]any{}}}}
 	ctx, scope, err := plan.AssociationScope(t.Context(), args)
 	require.NoError(t, err)
 	defer scope.Close()
@@ -80,32 +80,32 @@ func TestAssociationNamedBody(t *testing.T) {
 	_, ok = handler.LookupAssociationDelta(ctx, target, holder, "Creatives", "Body.Orders[0].Creatives")
 	require.False(t, ok)
 	require.NotContains(t, order, "creatives")
-	require.Equal(t, adds, order["creativeIdsToBeAdded"])
+	require.Equal(t, adds, order["creativeIdsToAdd"])
 }
 
 func TestAssociationAnonymousAdmission(t *testing.T) {
 	plan, err := compileAssociationTest(t, reflect.TypeFor[associationTestAnonymous]())
 	require.NoError(t, err)
-	require.Contains(t, plan.Metadata().InputSchema.Properties, "creativeIdsToBeDeleted")
+	require.Contains(t, plan.Metadata().InputSchema.Properties, "creativeIdsToDelete")
 	for _, args := range []map[string]any{
-		{"creativeIdsToBeAdded": []any{1}, "creativeIdsToBeDeleted": []any{1}},
-		{"creativeIdsToBeDeleted": []any{1}, "creatives": nil},
+		{"creativeIdsToAdd": []any{1}, "creativeIdsToDelete": []any{1}},
+		{"creativeIdsToDelete": []any{1}, "creatives": nil},
 		{"creatives": []any{}},
 		{"Creatives": []any{}},
-		{"creativeIdsToBeAdded": nil},
-		{"creativeIdsToBeAdded": []any{nil}},
-		{"creativeIdsToBeAdded": []any{"1"}},
-		{"creativeIdsToBeAdded": []any{1.5}},
-		{"creativeIdsToBeAdded": []any{float64(1 << 53)}},
-		{"creativeIdsToBeDeleted": []any{json.Number("9223372036854775808")}},
+		{"creativeIdsToAdd": nil},
+		{"creativeIdsToAdd": []any{nil}},
+		{"creativeIdsToAdd": []any{"1"}},
+		{"creativeIdsToAdd": []any{1.5}},
+		{"creativeIdsToAdd": []any{float64(1 << 53)}},
+		{"creativeIdsToDelete": []any{json.Number("9223372036854775808")}},
 	} {
 		_, scope, err := plan.AssociationScope(t.Context(), args)
 		require.Error(t, err, "%#v", args)
 		require.Nil(t, scope)
 	}
-	_, err = plan.Scope(map[string]any{"creativeIdsToBeAdded": []int{3}})
+	_, err = plan.Scope(map[string]any{"creativeIdsToAdd": []int{3}})
 	require.ErrorContains(t, err, "AssociationScope")
-	_, scope, err := plan.AssociationScope(t.Context(), map[string]any{"creativeIdsToBeAdded": []int{3}})
+	_, scope, err := plan.AssociationScope(t.Context(), map[string]any{"creativeIdsToAdd": []int{3}})
 	require.NoError(t, err)
 	defer scope.Close()
 	value, found, err := scope.Body().Locate(nil).Value(t.Context(), reflect.TypeFor[*associationTestOrder](), "")
@@ -137,19 +137,19 @@ func TestAssociationEffectiveMemberVisibility(t *testing.T) {
 func TestAssociationCompanionCollision(t *testing.T) {
 	type conflict struct {
 		Creatives []*associationTestLink `association:"collection=creativeIds,member=CreativeId"`
-		External  string                 `mcp:"aliases=creativeIdsToBeAdded"`
+		External  string                 `mcp:"aliases=creativeIdsToAdd"`
 	}
 	type input struct{ Body *conflict }
 	_, err := compileAssociationTest(t, reflect.TypeFor[input]())
-	require.ErrorContains(t, err, "creativeIdsToBeAdded")
+	require.ErrorContains(t, err, "creativeIdsToAdd")
 }
 
 func TestAssociationNestedAliasesCannotShadowTranslatedRows(t *testing.T) {
 	plan, err := compileAssociationTest(t, reflect.TypeFor[associationTestInput]())
 	require.NoError(t, err)
 	for _, body := range []any{
-		map[string]any{"orders": []any{map[string]any{"CREATIVES": []any{}, "creativeIdsToBeDeleted": []any{3}}}},
-		map[string]any{"Orders": []any{map[string]any{"creativeIdsToBeAdded": []any{3}}}, "orders": []any{map[string]any{}}},
+		map[string]any{"orders": []any{map[string]any{"CREATIVES": []any{}, "creativeIdsToDelete": []any{3}}}},
+		map[string]any{"Orders": []any{map[string]any{"creativeIdsToAdd": []any{3}}}, "orders": []any{map[string]any{}}},
 	} {
 		_, _, err = plan.AssociationScope(t.Context(), map[string]any{"body": body})
 		require.Error(t, err)
@@ -165,7 +165,7 @@ func TestAssociationSerializableIntent(t *testing.T) {
 		want exec.TransactionIsolation
 	}{
 		{"ordinary", map[string]any{}, exec.IsolationReadCommitted},
-		{"edits", map[string]any{"creativeIdsToBeDeleted": []int{3}}, exec.IsolationSerializable},
+		{"edits", map[string]any{"creativeIdsToDelete": []int{3}}, exec.IsolationSerializable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := exec.WithTransactionIsolation(t.Context(), exec.IsolationReadCommitted)

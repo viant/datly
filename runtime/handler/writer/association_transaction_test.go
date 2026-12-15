@@ -42,7 +42,7 @@ func TestAssociationDeltaIsolationBeforeCurrentSQLite(t *testing.T) {
 			require.True(t, native.RequiresPreBindingTransaction())
 
 			tool := compileAssociationTool(t, c)
-			ctx, scope, err := tool.AssociationScope(t.Context(), map[string]any{"data": []any{map[string]any{"id": 1, "labelsToBeAdded": []any{"new"}}}})
+			ctx, scope, err := tool.AssociationScope(t.Context(), map[string]any{"data": []any{map[string]any{"id": 1, "labelsToAdd": []any{"new"}}}})
 			require.NoError(t, err)
 			defer scope.Close()
 			isolation, ok := exec.RequestedTransactionIsolation(ctx)

@@ -309,6 +309,24 @@ POST administration under `Meta.CacheWarmURI` (default
 It requires a server-owned lifetime, positive timeout and explicit administrator
 authorizer. Merely setting a URI does not install those services.
 
+A POST with zero body bytes runs every eligible declared case. An optional JSON
+body selects cases from the same per-target, budgeted expansion. For example:
+
+```json
+{"select":[{"warmup":"by_advertiser_id","values":{"DateRange":["LIFETIME","MONTHTODAY"]}}]}
+```
+
+Omit `warmup` to match policies across views, or supply only `warmup` to select
+all eligible cases with that policy name. Names and string alternatives match
+exactly. Within a selector all specified parameters must match, and each listed
+alternative must appear in at least one such case. Other parameters and field
+projections retain their declared values. Selectors form a union in native case
+order. Overlapping selectors execute each occurrence once.
+
+After authorization, an invalid body, empty selector, or unmatched alternative
+returns HTTP 400 before any fill. The gateway accepts up to 8192 body bytes.
+The response's `groups` counts populated cache groups.
+
 The operation still binds the target's declared credentials/parameters. Its accepted work uses the server lifetime
 with a bounded timeout; client disconnection does not define success or abandon
 completion accounting. Use the `Completed` callback for the actual result/error.

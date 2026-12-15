@@ -186,7 +186,7 @@ func (d *Data) executeSQLStep(ctx context.Context, tx *sql.Tx, step executionSte
 	for _, operation := range step.operations {
 		result, err := tx.ExecContext(ctx, operation.dml, operation.args...)
 		if err != nil {
-			return err
+			return newStatementError(operation.dml, err)
 		}
 		if operation.lastInsertID != nil {
 			id, err := result.LastInsertId()

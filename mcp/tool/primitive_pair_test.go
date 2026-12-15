@@ -41,15 +41,15 @@ func TestPrimitivePairDiscoveryAndBinding(t *testing.T) {
 		props := schemaObjectNode(p.Metadata().InputSchema.Properties["payload"])["properties"].(map[string]any)
 		return schemaObjectNode(props[path].(map[string]any))["properties"].(map[string]any)
 	}
-	for _, name := range []string{"idsToBeAdded", "idsToBeDeleted"} {
+	for _, name := range []string{"idsToAdd", "idsToDelete"} {
 		require.Contains(t, fields(plan, "selected"), name)
 	}
 	for _, name := range []string{"ids", "oldIds", "removeIds"} {
 		require.NotContains(t, fields(plan, "selected"), name)
 		require.Contains(t, fields(plan, "other"), name)
 	}
-	require.NotContains(t, fields(plan, "other"), "idsToBeAdded")
-	row := map[string]any{"idsToBeAdded": []any{json.Number("9223372036854775807")}, "idsToBeDeleted": []any{}}
+	require.NotContains(t, fields(plan, "other"), "idsToAdd")
+	row := map[string]any{"idsToAdd": []any{json.Number("9223372036854775807")}, "idsToDelete": []any{}}
 	scope, err := plan.Scope(map[string]any{"data": map[string]any{"selected": []any{row}}})
 	require.NoError(t, err)
 	defer scope.Close()
@@ -62,11 +62,11 @@ func TestPrimitivePairDiscoveryAndBinding(t *testing.T) {
 	require.True(t, actual.Has.Remove)
 	require.NotContains(t, row, "ids")
 	for _, invalid := range []map[string]any{
-		{"idsToBeAdded": []int{}, "ids": []int{}},
-		{"idsToBeAdded": []int{}, "OLDIDS": nil},
-		{"idsToBeAdded": []int{3}, "removeIds": []any{float64(3)}},
-		{"ids": []int{3}, "idsToBeDeleted": []any{json.Number("3")}},
-		{"idsToBeDeleted": []any{1.5}},
+		{"idsToAdd": []int{}, "ids": []int{}},
+		{"idsToAdd": []int{}, "OLDIDS": nil},
+		{"idsToAdd": []int{3}, "removeIds": []any{float64(3)}},
+		{"ids": []int{3}, "idsToDelete": []any{json.Number("3")}},
+		{"idsToDelete": []any{1.5}},
 		{"ids": []any{}}, {"oldIds": []any{}}, {"OLDIDS": nil}, {"removeIds": []any{}}, {"Remove": []any{}},
 	} {
 		_, err := plan.Scope(map[string]any{"payload": map[string]any{"selected": []any{invalid}}})
@@ -84,16 +84,16 @@ func TestPrimitivePairDiscoveryAndBinding(t *testing.T) {
 	hidden, err := plan.EffectivePlan(&exec.EffectiveContract{Input: plan.input.Type(), InputRepresentation: repr})
 	require.NoError(t, err)
 	require.Empty(t, hidden.primitivePairs)
-	require.NotContains(t, fields(hidden, "selected"), "idsToBeAdded")
+	require.NotContains(t, fields(hidden, "selected"), "idsToAdd")
 	hiddenScope, err := hidden.Scope(map[string]any{"payload": map[string]any{"selected": []any{row}}})
 	require.NoError(t, err)
 	defer hiddenScope.Close()
 	_, _, err = hiddenScope.Body().Locate(nil).Value(t.Context(), reflect.TypeFor[*primitivePairBody](), "")
 	require.Error(t, err)
 	exposure.PrimitivePairs[0].Remove = "privateIds"
-	require.NotContains(t, fields(compile(), "selected"), "idsToBeAdded")
+	require.NotContains(t, fields(compile(), "selected"), "idsToAdd")
 	exposure.PrimitivePairs = nil
-	require.NotContains(t, fields(compile(), "selected"), "idsToBeAdded")
+	require.NotContains(t, fields(compile(), "selected"), "idsToAdd")
 }
 
 func TestPrimitivePairCaseFormat(t *testing.T) {
@@ -117,10 +117,10 @@ func TestPrimitivePairCaseFormat(t *testing.T) {
 	require.NotContains(t, props, "exactRemove")
 	require.NotContains(t, children, "remove_EXACT")
 	for _, p := range []map[string]any{props, children} {
-		require.Contains(t, p, "member_ids_to_be_added")
-		require.Contains(t, p, "member_ids_to_be_deleted")
+		require.Contains(t, p, "member_ids_to_add")
+		require.Contains(t, p, "member_ids_to_delete")
 	}
-	scope, err := plan.Scope(map[string]any{"request_body": map[string]any{"member_ids_to_be_added": []any{1}, "child_rows": []any{map[string]any{"member_ids_to_be_deleted": []any{2}}}}})
+	scope, err := plan.Scope(map[string]any{"request_body": map[string]any{"member_ids_to_add": []any{1}, "child_rows": []any{map[string]any{"member_ids_to_delete": []any{2}}}}})
 	require.NoError(t, err)
 	defer scope.Close()
 	value, found, err := scope.Body().Locate(nil).Value(t.Context(), typ.Field(0).Type, "")
@@ -144,8 +144,8 @@ func TestPrimitivePairPreservesRequiredAliasGroup(t *testing.T) {
 		body  map[string]any
 		valid bool
 	}{
-		{map[string]any{"ids": []int{1}}, false}, {map[string]any{"oldIds": []int{1}}, false}, {map[string]any{"idsToBeAdded": []int{1}}, true},
-		{map[string]any{}, false}, {map[string]any{"idsToBeDeleted": []int{1}}, false},
+		{map[string]any{"ids": []int{1}}, false}, {map[string]any{"oldIds": []int{1}}, false}, {map[string]any{"idsToAdd": []int{1}}, true},
+		{map[string]any{}, false}, {map[string]any{"idsToDelete": []int{1}}, false},
 	} {
 		result, err := gojsonschema.Validate(gojsonschema.NewGoLoader(plan.Metadata().InputSchema), gojsonschema.NewGoLoader(map[string]any{"body": tc.body}))
 		require.NoError(t, err)

@@ -13,7 +13,6 @@ import (
 	dexec "github.com/viant/datly/exec"
 	handlerengine "github.com/viant/datly/runtime/handler/engine"
 	"github.com/viant/datly/runtime/registry"
-	"github.com/viant/datly/spec"
 	"github.com/viant/xdatly/handler"
 	handlerexec "github.com/viant/xdatly/handler/exec"
 	"github.com/viant/xdatly/state"
@@ -37,6 +36,7 @@ type Warmup struct {
 	target     dexec.ComponentTarget
 	registered *registry.RegisteredComponent
 	targets    []dexec.ReaderWarmupTarget
+	plan       *warmupCasePlan
 	providers  []locator.Provider
 }
 
@@ -67,7 +67,12 @@ func (r *Runtime) NewWarmup(target dexec.ComponentTarget) (*Warmup, error) {
 // Prepare validates every selected authored case, including verified codecs and
 // query predicates. Only successful preparation produces a runnable copy.
 func (w *Warmup) Prepare(ctx context.Context, providers ...locator.Provider) (*Warmup, error) {
+	plan, err := w.casePlan(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
 	prepared := *w
+	prepared.plan = plan
 	prepared.providers = append([]locator.Provider(nil), providers...)
 	if _, err := prepared.execute(ctx, true); err != nil {
 		return nil, err
@@ -81,40 +86,13 @@ func (w *Warmup) Run(ctx context.Context) (int, error) { return w.execute(ctx, f
 // will execute. It uses the exact input contract and MaxCases policy retained
 // by this warmup operation; callers do not supply case values.
 func (w *Warmup) PlannedCases() (int, error) {
-	registered, target := w.registered, w.target
-	contract, ok := registered.Input.ForRoute(target.Route)
-	if !ok {
-		return 0, fmt.Errorf("registered warmup route not found: %s", target.Route.String())
-	}
-	required := map[string]bool{}
-	for _, field := range contract.Fields() {
-		binding := field.Binding()
-		name := field.Path()
-		if parameter, ok := binding.Extension.(*spec.Parameter); ok && parameter != nil && parameter.Name != "" {
-			name = parameter.Name
-		}
-		required[name] = binding.Required != nil && *binding.Required
+	if w.plan != nil {
+		return len(w.plan.cases), nil
 	}
 	count := 0
-	for _, warmupTarget := range w.targets {
-		settings := warmupTarget.Settings
-		if settings == nil {
-			return 0, fmt.Errorf("warmup target %q has no settings", warmupTarget.View)
-		}
-		entryCost := 1
-		if warmupTarget.View == "" && settings.IndexMeta && registered.Component.RootView != nil {
-			for _, relation := range registered.Component.RootView.Relations {
-				if relation != nil && relation.Kind == spec.RelationKindDerived && len(relation.On) == 0 {
-					entryCost++
-				}
-			}
-		}
-		if err := (cacheconfig.Cases{Settings: settings, Required: required, EntryCost: entryCost}).ForEach(func(cacheconfig.Case) error {
-			count++
-			return nil
-		}); err != nil {
-			return 0, err
-		}
+	_, err := w.visitCases(context.Background(), func(warmupCase) error { count++; return nil })
+	if err != nil {
+		return 0, err
 	}
 	return count, nil
 }
@@ -125,26 +103,14 @@ func (w *Warmup) execute(ctx context.Context, prepare bool) (int, error) {
 		phase = handlerexec.WarmupPhasePrepare
 	}
 	ctx = handlerexec.WithCacheWarmup(ctx, phase)
-	registered, target := w.registered, w.target
-	contract, ok := registered.Input.ForRoute(target.Route)
-	if !ok {
-		return 0, fmt.Errorf("registered warmup route not found: %s", target.Route.String())
-	}
-	fields := map[string]registry.InputField{}
-	required := map[string]bool{}
-	for _, field := range contract.Fields() {
-		binding := field.Binding()
-		name := field.Path()
-		if parameter, ok := binding.Extension.(*spec.Parameter); ok && parameter != nil && parameter.Name != "" {
-			name = parameter.Name
-		}
-		fields[name] = field
-		required[name] = binding.Required != nil && *binding.Required
+	plan, err := w.casePlan(ctx, nil)
+	if err != nil {
+		return 0, err
 	}
 	total := 0
-	for _, warmupTarget := range w.targets {
-		count, err := w.executeTarget(ctx, prepare, fields, required, warmupTarget)
-		total += count
+	for _, c := range plan.cases {
+		n, err := w.executeCase(ctx, prepare, plan.fields, c.target, c.item)
+		total += n
 		if err != nil {
 			return total, err
 		}
@@ -166,99 +132,68 @@ type warmupSelection struct {
 	indexParameter string
 }
 
-func (w *Warmup) executeTarget(ctx context.Context, prepare bool, fields map[string]registry.InputField, required map[string]bool, warmupTarget dexec.ReaderWarmupTarget) (int, error) {
+func (w *Warmup) executeCase(ctx context.Context, prepare bool, fields map[string]registry.InputField, warmupTarget dexec.ReaderWarmupTarget, item cacheconfig.Case) (int, error) {
 	registered, target := w.registered, w.target
 	settings := warmupTarget.Settings
-	if settings == nil {
-		return 0, fmt.Errorf("warmup target %q has no settings", warmupTarget.View)
-	}
-	for _, set := range settings.Cases {
-		if set == nil {
-			continue
-		}
-		for _, parameter := range set.Set {
-			if parameter == nil {
-				continue
-			}
-			if _, ok := fields[parameter.Name]; !ok {
-				return 0, fmt.Errorf("unknown warmup parameter %q", parameter.Name)
-			}
-		}
-	}
-	total := 0
-	entryCost := 1
-	if warmupTarget.View == "" && settings.IndexMeta && registered.Component.RootView != nil {
-		for _, relation := range registered.Component.RootView.Relations {
-			if relation != nil && relation.Kind == spec.RelationKindDerived && len(relation.On) == 0 {
-				entryCost++
-			}
-		}
-	}
-	err := (cacheconfig.Cases{Settings: settings, Required: required, EntryCost: entryCost}).ForEach(func(item cacheconfig.Case) error {
-		byKind := map[string]map[string]any{}
-		for name, value := range item.Values {
-			field, ok := fields[name]
-			if !ok {
-				return fmt.Errorf("unknown warmup parameter %q", name)
-			}
-			location := field.Binding().Location
-			// The reader also looks up this capability without a destination type.
-			// Materialize the declared selectors once so input binding and lookup agree.
-			if location.Kind == string(handler.SelectorsKey) && location.In == "" && field.SourceType() == reflect.TypeFor[state.Selectors]() {
-				converted, err := (conv.ValueConverter{}).Convert(value, field.SourceType())
-				if err != nil {
-					return fmt.Errorf("warmup parameter %s: %w", name, err)
-				}
-				value = converted
-			}
-			if byKind[location.Kind] == nil {
-				byKind[location.Kind] = map[string]any{}
-			}
-			byKind[location.Kind][location.In] = value
-		}
-		kinds := make([]string, 0, len(byKind))
-		for kind := range byKind {
-			kinds = append(kinds, kind)
-		}
-		sort.Strings(kinds)
-		providers := make([]locator.Provider, 0, len(kinds))
-		for _, kind := range kinds {
-			providers = append(providers, values.New(kind, byKind[kind]))
-		}
-		policy := settings.Clone()
-		policy.Cases = nil
-		policy.FieldNames = append([]string(nil), item.FieldNames...)
-		scope, err := handlerengine.ComposeScope(nil, w.providers...)
-		if err != nil {
-			return err
-		}
-		request := dexec.ComponentRequest{Target: target, Providers: providers, Warmup: &dexec.ReaderWarmupRequest{View: warmupTarget.View, Settings: policy}}
-		if policy.IndexParameter != "" {
-			request.WarmupOmitInput = []string{policy.IndexParameter}
-		}
-		if prepare {
-			request.Warmup = nil
-			request.PrepareQuery = true
-		}
-		selected := warmupSelection{registered: registered, target: target, view: warmupTarget.View, indexColumn: policy.IndexColumn, indexParameter: policy.IndexParameter}
-		caseCtx := context.WithValue(ctx, warmupSelectionKey{}, selected)
-		result, err := w.runtime.invokeComponent(caseCtx, request, scope)
-		if prepare {
-			return err
-		}
-		groups, ok := result.(int)
-		if ok {
-			total += groups
-		}
-		if err != nil {
-			return err
-		}
+	byKind := map[string]map[string]any{}
+	for name, value := range item.Values {
+		field, ok := fields[name]
 		if !ok {
-			return fmt.Errorf("warmup reader returned %T, expected group count", result)
+			return 0, fmt.Errorf("unknown warmup parameter %q", name)
 		}
-		return nil
-	})
-	return total, err
+		location := field.Binding().Location
+		// The reader also looks up this capability without a destination type.
+		// Materialize the declared selectors once so input binding and lookup agree.
+		if location.Kind == string(handler.SelectorsKey) && location.In == "" && field.SourceType() == reflect.TypeFor[state.Selectors]() {
+			converted, err := (conv.ValueConverter{}).Convert(value, field.SourceType())
+			if err != nil {
+				return 0, fmt.Errorf("warmup parameter %s: %w", name, err)
+			}
+			value = converted
+		}
+		if byKind[location.Kind] == nil {
+			byKind[location.Kind] = map[string]any{}
+		}
+		byKind[location.Kind][location.In] = value
+	}
+	kinds := make([]string, 0, len(byKind))
+	for kind := range byKind {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	providers := make([]locator.Provider, 0, len(kinds))
+	for _, kind := range kinds {
+		providers = append(providers, values.New(kind, byKind[kind]))
+	}
+	policy := settings.Clone()
+	policy.Cases = nil
+	policy.FieldNames = append([]string(nil), item.FieldNames...)
+	scope, err := handlerengine.ComposeScope(nil, w.providers...)
+	if err != nil {
+		return 0, err
+	}
+	request := dexec.ComponentRequest{Target: target, Providers: providers, Warmup: &dexec.ReaderWarmupRequest{View: warmupTarget.View, Settings: policy}}
+	if policy.IndexParameter != "" {
+		request.WarmupOmitInput = []string{policy.IndexParameter}
+	}
+	if prepare {
+		request.Warmup = nil
+		request.PrepareQuery = true
+	}
+	selected := warmupSelection{registered: registered, target: target, view: warmupTarget.View, indexColumn: policy.IndexColumn, indexParameter: policy.IndexParameter}
+	caseCtx := context.WithValue(ctx, warmupSelectionKey{}, selected)
+	result, err := w.runtime.invokeComponent(caseCtx, request, scope)
+	if prepare {
+		return 0, err
+	}
+	groups, ok := result.(int)
+	if err != nil {
+		return groups, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("warmup reader returned %T, expected group count", result)
+	}
+	return groups, nil
 }
 
 func warmupTargets(registered *registry.RegisteredComponent) ([]dexec.ReaderWarmupTarget, error) {

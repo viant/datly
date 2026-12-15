@@ -251,7 +251,7 @@ func collectAssociationRules(hidden *[]hiddenAssociationMember, rules *[]associa
 			if memberSchema == nil {
 				continue
 			}
-			rule := associationRule{parents: slices.Clone(parents), field: step, holder: holder, member: entry.Name.Public, idType: indirectAssociationType(desc.Member.Type), add: desc.Collection + "ToBeAdded", del: desc.Collection + "ToBeDeleted"}
+			rule := associationRule{parents: slices.Clone(parents), field: step, holder: holder, member: entry.Name.Public, idType: indirectAssociationType(desc.Member.Type), add: desc.Collection + "ToAdd", del: desc.Collection + "ToDelete"}
 			item := cloneSchemaMap(memberSchema)
 			removeSchemaNull(item)
 			for _, name := range []string{rule.add, rule.del} {

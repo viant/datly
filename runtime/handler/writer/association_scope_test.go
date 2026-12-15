@@ -33,10 +33,10 @@ func TestAssociationDeltaAmbiguousAndStaleOwnerSQLite(t *testing.T) {
 		change    string
 		ambiguous bool
 	}{
-		{"delta followed by ordinary occurrence", []any{map[string]any{"id": 1, "labelsToBeDeleted": []any{"a"}}, map[string]any{"id": 1, "children": []any{}}}, "", true},
-		{"ordinary followed by delta occurrence", []any{map[string]any{"id": 1, "children": []any{}}, map[string]any{"id": 1, "labelsToBeAdded": []any{"b"}}}, "", true},
-		{"reparent since Current read", []any{map[string]any{"id": 1, "labelsToBeAdded": []any{"b"}, "labelsToBeDeleted": []any{"a"}}}, "UPDATE children SET parent_id=2 WHERE id=70", false},
-		{"different member since Current read", []any{map[string]any{"id": 1, "labelsToBeAdded": []any{"b"}, "labelsToBeDeleted": []any{"a"}}}, "UPDATE children SET label='replacement' WHERE id=70", false},
+		{"delta followed by ordinary occurrence", []any{map[string]any{"id": 1, "labelsToDelete": []any{"a"}}, map[string]any{"id": 1, "children": []any{}}}, "", true},
+		{"ordinary followed by delta occurrence", []any{map[string]any{"id": 1, "children": []any{}}, map[string]any{"id": 1, "labelsToAdd": []any{"b"}}}, "", true},
+		{"reparent since Current read", []any{map[string]any{"id": 1, "labelsToAdd": []any{"b"}, "labelsToDelete": []any{"a"}}}, "UPDATE children SET parent_id=2 WHERE id=70", false},
+		{"different member since Current read", []any{map[string]any{"id": 1, "labelsToAdd": []any{"b"}, "labelsToDelete": []any{"a"}}}, "UPDATE children SET label='replacement' WHERE id=70", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := sqlite.New(t)
@@ -85,7 +85,7 @@ func TestAssociationDeltaParentOccurrenceWithoutCollectionSQLite(t *testing.T) {
 	require.NoError(t, db.ExecStatements(t.Context(), sqSchema, "INSERT INTO parents(id,name) VALUES(1,'one')", "INSERT INTO children(id,parent_id,label) VALUES(70,1,'a')"))
 	c := sqComponent("association", "patch", "")
 	c.Routes = []*spec.Route{{Method: "PATCH", Path: "/parents"}}
-	ctx, in := scopedAssociationInput(t, compileAssociationTool(t, c), db, map[string]any{"id": 1}, map[string]any{"id": 1, "labelsToBeDeleted": []any{"a"}})
+	ctx, in := scopedAssociationInput(t, compileAssociationTool(t, c), db, map[string]any{"id": 1}, map[string]any{"id": 1, "labelsToDelete": []any{"a"}})
 	_, err := runSQLiteWriter(t, ctx, db, c, in, &associationOutput{}, "patch")
 	require.NoError(t, err)
 	var count int
@@ -99,7 +99,7 @@ func TestPartitionAssociationRowsFromBoundMCPRequest(t *testing.T) {
 	component := sqComponent("association", "patch", "")
 	component.Routes = []*spec.Route{{Method: "PATCH", Path: "/parents"}}
 	ctx, in := scopedAssociationInput(t, compileAssociationTool(t, component), db,
-		map[string]any{"id": 17, "labelsToBeAdded": []any{"new"}, "labelsToBeDeleted": []any{"old"}})
+		map[string]any{"id": 17, "labelsToAdd": []any{"new"}, "labelsToDelete": []any{"old"}})
 	target := xhandler.ComponentTarget{Scope: component.Key.Scope, Name: component.Key.Name, Method: "PATCH", Path: "/parents"}
 	delta, ok := xhandler.LookupAssociationDelta(ctx, target, reflect.TypeFor[associationParent](), "Children", "Rows[0].Children")
 	require.True(t, ok)
@@ -125,7 +125,7 @@ func TestAssociationAuxiliaryRejectsOverlappingOwnerRequests(t *testing.T) {
 	component.Routes = []*spec.Route{{Method: "PATCH", Path: "/parents"}}
 	plan := compileAssociationTool(t, component)
 	ctx, in := scopedAssociationInput(t, plan, db,
-		map[string]any{"id": 17, "labelsToBeDeleted": []any{"keep"}},
+		map[string]any{"id": 17, "labelsToDelete": []any{"keep"}},
 		map[string]any{"id": 17})
 	in.Rows[1].Children = []*sqPlainChild{}
 	in.Rows[1].Has.Children = true
