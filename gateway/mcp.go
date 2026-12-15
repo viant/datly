@@ -145,7 +145,7 @@ func mcpRouteEnabled(component *repository.Component, toolPath *dpath.Path, alte
 // Advertisers. The HTTP route model itself is unchanged.
 func mcpToolName(item *dpath.Item, current *dpath.Path, baseName string) (string, bool) {
 	base := mcpBasePath(item, current, baseName)
-	if base == nil || base == current {
+	if base == nil || base.Path.Equals(&current.Path) {
 		return baseName, false
 	}
 	return baseName + mcpAlternateRouteSuffix(base.URI, current.URI), true

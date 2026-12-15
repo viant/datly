@@ -48,8 +48,10 @@ func TestRouterBuildToolsIntegrationRegistersWithURIAlternate(t *testing.T) {
 		return &Route{Path: &path.Path, Handler: func(context.Context, http.ResponseWriter, *http.Request) {}}
 	}
 
-	require.NoError(t, router.buildToolsIntegration(item, base, newRoute(base), provider))
-	require.NoError(t, router.buildToolsIntegration(item, byID, newRoute(byID), provider))
+	// The gateway copies published paths when building the current router.
+	baseRoute, byIDRoute := *base, *byID
+	require.NoError(t, router.buildToolsIntegration(item, &baseRoute, newRoute(&baseRoute), provider))
+	require.NoError(t, router.buildToolsIntegration(item, &byIDRoute, newRoute(&byIDRoute), provider))
 
 	tools := map[string]struct {
 		properties map[string]map[string]interface{}
