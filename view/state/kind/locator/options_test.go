@@ -76,3 +76,23 @@ func concurrentlyReplayOptions(options []Option) []*Options {
 	waitGroup.Wait()
 	return result
 }
+
+func TestWithOwnsParentOptionStorage(t *testing.T) {
+	parent := NewKindsLocator(nil)
+	parent.options = make([]Option, 1, 4)
+	parent.options[0] = WithQuery(url.Values{"parent": {"value"}})
+	start := make(chan struct{})
+	one, two := make(chan *KindLocator, 1), make(chan *KindLocator, 1)
+	go func() {
+		<-start
+		one <- parent.With(WithQuery(url.Values{"child": {"one"}}))
+	}()
+	go func() {
+		<-start
+		two <- parent.With(WithQuery(url.Values{"child": {"two"}}))
+	}()
+	close(start)
+	require.Equal(t, url.Values{"parent": {"value"}, "child": {"one"}}, (<-one).opts.Query)
+	require.Equal(t, url.Values{"parent": {"value"}, "child": {"two"}}, (<-two).opts.Query)
+	require.Nil(t, parent.options[:cap(parent.options)][1], "child construction must leave parent backing storage untouched")
+}

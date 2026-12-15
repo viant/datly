@@ -98,6 +98,23 @@ func (r *Registry) Register(components ...*Component) {
 	}
 }
 
+func (r *Registry) addProviders(providers []*Provider) {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	count := len(r.providers)
+	for _, provider := range providers {
+		key := provider.path.Key()
+		if _, exists := r.index[key]; exists {
+			continue
+		}
+		r.index[key] = provider
+		r.providers = append(r.providers, provider)
+	}
+	if count != len(r.providers) {
+		r.matcher = matcher.NewMatcher(r.providers.matchables())
+	}
+}
+
 func (r *Registry) SetProviders(providers []*Provider) {
 	r.providers = providers
 	r.index = map[string]*Provider{}

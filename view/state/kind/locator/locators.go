@@ -110,7 +110,8 @@ func NewKindsLocator(parent *KindLocator, options ...Option) *KindLocator {
 }
 
 func ensureParentOptions(parent *KindLocator, options []Option) []Option {
-	opts := append(parent.options, WithParent(parent))
-	opts = append(opts, options...)
-	return opts
+	opts := make([]Option, 0, len(parent.options)+1+len(options))
+	opts = append(opts, parent.options...)
+	opts = append(opts, WithParent(parent))
+	return append(opts, options...)
 }

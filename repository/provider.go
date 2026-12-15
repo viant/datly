@@ -6,6 +6,7 @@ import (
 	"github.com/viant/datly/repository/contract"
 	"github.com/viant/datly/repository/version"
 	"sync"
+	"sync/atomic"
 )
 
 type Provider struct {
@@ -19,13 +20,17 @@ type Provider struct {
 func (p *Provider) Component(ctx context.Context, opts ...Option) (*Component, error) {
 	p.mux.RLock()
 	ret := p.component
-	inSync := ret != nil && ret.Version.SCN == p.control.SCN
+	inSync := ret != nil && ret.Version.SCN == atomic.LoadInt64(&p.control.SCN)
 	p.mux.RUnlock()
 	if inSync {
 		return ret, nil
 	}
 	p.mux.Lock()
 	defer p.mux.Unlock()
+	current := atomic.LoadInt64(&p.control.SCN)
+	if p.component != nil && p.component.Version.SCN == current {
+		return p.component, nil
+	}
 	if p.control.ChangeKind() == version.ChangeKindDeleted {
 		if p.component != nil {
 			return p.component, nil
@@ -39,7 +44,7 @@ func (p *Provider) Component(ctx context.Context, opts ...Option) (*Component, e
 	if aComponent == nil {
 		return nil, fmt.Errorf("component factory returned nil for %s:%s", p.path.Method, p.path.URI)
 	}
-	aComponent.Version.SCN = p.control.SCN
+	aComponent.Version.SCN = current
 	p.component = aComponent
 	return aComponent, nil
 }
