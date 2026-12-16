@@ -13,7 +13,7 @@ require (
 	github.com/viant/aerospike v0.4.5-0.20261008043351-154a50202766
 	github.com/viant/assertly v0.9.1-0.20220620174148-bab013f93a60
 	github.com/viant/authz v0.1.2-0.20261112184253-02e92dcfc66b
-	github.com/viant/bigquery v0.5.5-0.20261112202235-311cfdbb627f
+	github.com/viant/bigquery v0.5.5-0.20261216183127-bfd20e740181
 	github.com/viant/gmetric v0.3.2
 	github.com/viant/govalidator v0.3.4-0.20260913213120-027a9dd54d73
 	github.com/viant/gsheets v0.1.0
@@ -96,8 +96,8 @@ require (
 	github.com/richardlehane/msoleps v1.0.3 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.6.0 // indirect
 	github.com/tidwall/gjson v1.20.0 // indirect
-	github.com/tidwall/match v1.1.1 // indirect
-	github.com/tidwall/pretty v1.2.0 // indirect
+	github.com/tidwall/match v1.2.0 // indirect
+	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
 	github.com/tiendc/go-deepcopy v1.7.1 // indirect
 	github.com/viant/afsc v1.18.0 // indirect

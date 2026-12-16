@@ -112,8 +112,14 @@ connectors to exist. The `Period`/`Granularity` values expand into combinations;
 select limits deliberately rather than accidentally warming an unbounded product.
 Configured `CacheWarmupSettings` additionally exposes `Name`, `Priority`,
 `Limit`, `MaxCases`, `FieldNames`, `IndexColumn`, `IndexParameter`, `IndexMeta`,
-`Connector`, `CaseRefs` and `Cases`. Per-case field names and excluded defaults
+`Connector`, `ResultFetchWorkers`, `CaseRefs` and `Cases`. Per-case field names and excluded defaults
 belong to the typed settings; do not invent DQL options for every Go field.
+
+For a BigQuery warmup, add `'ResultFetchWorkers=4'` to the declaration to
+fetch result ranges concurrently during the fill. The driver delivers rows in
+query order. The setting accepts positive integers. An explicit `1` requests
+sequential paging, and the driver caps concurrency at eight. Omitting the
+setting preserves the incoming context and the driver's default sequential paging.
 
 When source SQL uses the native field selection to choose its fact table or joins, warm each required selection separately. `FieldNames` selects columns to store. Supply the logical selection through the reader's typed `kind=selectors` input. For example, a typed cache policy can set the following cases for a reader with a `Selection state.Selectors` input and a `facts` view. Each JSON string is one case value.
 

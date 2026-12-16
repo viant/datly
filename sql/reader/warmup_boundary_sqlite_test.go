@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viant/bigquery"
 	"github.com/viant/bindly"
 	"github.com/viant/datly/bootstrap/cacheconfig"
 	"github.com/viant/datly/data"
 	dexec "github.com/viant/datly/exec"
+	"github.com/viant/datly/internal/testharness/bqfetch"
 	"github.com/viant/datly/internal/testharness/sqlite"
 	readerpredicate "github.com/viant/datly/runtime/predicate/velty"
 	"github.com/viant/datly/spec"
@@ -58,32 +60,49 @@ func (b boundaryBinder) Bind(ctx context.Context, target any, options ...bindly.
 
 type boundaryRecordingCache struct {
 	cache.Cache
-	sql      string
-	identity string
-	args     []any
-	keys     []any
+	querySource  bool
+	identityArgs []any
+	sql          string
+	identity     string
+	args         []any
+	keys         []any
 }
 
-func (c *boundaryRecordingCache) IndexByPopulation(_ context.Context, _ *sql.DB, _ string, q string, args, keys []any, opts ...any) (int, error) {
+func (c *boundaryRecordingCache) IndexByPopulation(ctx context.Context, db *sql.DB, _ string, q string, args, keys []any, opts ...any) (int, error) {
 	c.sql, c.args, c.keys = q, args, keys
 	for _, o := range opts {
 		if m, ok := o.(*cache.ParmetrizedQuery); ok {
 			c.identity = m.IdentitySQL
+			c.identityArgs = m.IdentityArgs
+		}
+	}
+	if c.querySource {
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+		}
+		if err := rows.Err(); err != nil {
+			return 0, err
 		}
 	}
 	return len(keys), nil
 }
 
-func TestWarmupBoundaryExecutionAndIdentity(t *testing.T) { testWarmupBoundary(t, "") }
+func TestWarmupBoundaryExecutionAndIdentity(t *testing.T) { testWarmupBoundary(t, "", nil) }
 func TestNativeAerospikeWarmupBoundary(t *testing.T) {
 	endpoint := os.Getenv("DATLY_TEST_AEROSPIKE")
 	if endpoint == "" {
 		t.Skip("requires DATLY_TEST_AEROSPIKE and a population-capable provider")
 	}
-	testWarmupBoundary(t, endpoint)
+	testWarmupBoundary(t, endpoint, nil)
 }
 
-func testWarmupBoundary(t *testing.T, endpoint string) {
+func TestPopulationResultFetchWorkers(t *testing.T) { testWarmupBoundary(t, "", bqfetch.New(t)) }
+
+func testWarmupBoundary(t *testing.T, endpoint string, bq *bqfetch.Fixture) {
 	t.Helper()
 	ctx := t.Context()
 	h := sqlite.New(t)
@@ -110,7 +129,12 @@ ${predicate.Builder().CombineAnd($predicate.FilterGroup(0,"AND"),$predicate.Filt
 	if endpoint == "" {
 		service = rec
 	}
-	execution, err := reader.NewExecution(reader.Config{Component: component, InputType: inType, OutputType: outType, Plan: plan, SQL: &dsql.SQLComponent{DB: h.DB}, ReadCaches: map[*data.View]cache.Cache{plan.Root.View: service}})
+	db := h.DB
+	if bq != nil {
+		db = bq.DB
+		rec.querySource = true
+	}
+	execution, err := reader.NewExecution(reader.Config{Component: component, InputType: inType, OutputType: outType, Plan: plan, SQL: &dsql.SQLComponent{DB: db}, ReadCaches: map[*data.View]cache.Cache{plan.Root.View: service}})
 	require.NoError(t, err)
 	var calls, preparations atomic.Int32
 	bind := func(id int, period string) boundaryBinder {
@@ -120,6 +144,36 @@ ${predicate.Builder().CombineAnd($predicate.FilterGroup(0,"AND"),$predicate.Filt
 	_, err = execution.Warmup(ctx, dexec.ReaderWarmupInvocation{Input: warm.input, Binder: warm, Parameters: warm.parameters()})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, calls.Load())
+	if bq != nil {
+		baseQueries, pages := bq.Take()
+		require.Len(t, baseQueries, 1)
+		require.Equal(t, []string{"next"}, pages)
+		baseSQL, baseArgs, baseIdentity, baseIdentityArgs := rec.sql, rec.args, rec.identity, rec.identityArgs
+		one, four := 1, 4
+		parent := bigquery.WithResultFetchWorkers(ctx, 4)
+		for _, tc := range []struct {
+			workers *int
+			ctx     context.Context
+			pages   []string
+		}{
+			{nil, parent, []string{"1:2", "3:2", "5:2", "7:2"}},
+			{&one, parent, []string{"next"}},
+			{&four, ctx, []string{"1:2", "3:2", "5:2", "7:2"}},
+		} {
+			policy := component.Settings.Cache.Warmup.Clone()
+			policy.ResultFetchWorkers = tc.workers
+			_, err := execution.Warmup(tc.ctx, dexec.ReaderWarmupInvocation{Input: warm.input, Binder: warm, Parameters: warm.parameters(), Request: dexec.ReaderWarmupRequest{Settings: policy}})
+			require.NoError(t, err)
+			queries, pages := bq.Take()
+			require.Equal(t, baseQueries, queries)
+			require.Equal(t, tc.pages, pages)
+			require.Equal(t, baseSQL, rec.sql)
+			require.Equal(t, baseArgs, rec.args)
+			require.Equal(t, baseIdentity, rec.identity)
+			require.Equal(t, baseIdentityArgs, rec.identityArgs)
+		}
+		return
+	}
 	if endpoint == "" {
 		require.Contains(t, rec.sql, "r.day BETWEEN ? AND ?")
 		require.NotContains(t, rec.identity, "BETWEEN")

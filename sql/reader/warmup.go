@@ -3,10 +3,11 @@ package reader
 import (
 	"context"
 	"fmt"
-	"github.com/viant/datly/internal/predicatereplay"
 	"reflect"
 
+	"github.com/viant/bigquery"
 	dexec "github.com/viant/datly/exec"
+	"github.com/viant/datly/internal/predicatereplay"
 	"github.com/viant/datly/spec"
 	"github.com/viant/datly/sql/builder"
 	"github.com/viant/sqlx/io/read/cache"
@@ -124,6 +125,9 @@ func (w warmupWork) connector() string {
 func validateWarmupLimits(settings *spec.CacheWarmupSettings) error {
 	if settings == nil {
 		return fmt.Errorf("warmup settings are required")
+	}
+	if settings.ResultFetchWorkers != nil && *settings.ResultFetchWorkers < 1 {
+		return fmt.Errorf("warmup ResultFetchWorkers must be positive")
 	}
 	if settings.Limit != nil && *settings.Limit < 0 || settings.MaxCases != nil && *settings.MaxCases < 0 {
 		return fmt.Errorf("warmup limits must be non-negative")
@@ -282,6 +286,9 @@ func (w *warmupExecution) run(ctx context.Context, plan *ViewPlan, derived *Rela
 		execution := observation.execution(query, "", "")
 		defer func() { observation.completeSQL(execution, nil, -1, err); observation.emitSQL(execution, nil) }()
 		ctx = cache.WithCreationObserver(ctx, func(kind string, entries int) { w.session.recorder.Created(observation.scope, kind, entries) })
+		if workers := settings.ResultFetchWorkers; workers != nil {
+			ctx = bigquery.WithResultFetchWorkers(ctx, *workers)
+		}
 		if population != nil {
 			return indexer.IndexByPopulation(ctx, connection.DB, settings.IndexColumn, query.SQL, query.Args, population.Keys, query)
 		}
