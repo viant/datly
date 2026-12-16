@@ -36,7 +36,7 @@ func TestIndexedRuntimeBindsCanonicalConstantsInHandler(t *testing.T) {
 			want := "authored"
 			if override != "" {
 				var err error
-				values, err = constant.New(map[string]string{"Table": override})
+				values, err = constant.New(map[string]string{"Table": override, "dataset": "configured"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -48,9 +48,14 @@ func TestIndexedRuntimeBindsCanonicalConstantsInHandler(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration := &RegisteredComponent{
-				Component: artifact.Component, Input: artifact.Input, OutputType: reflect.TypeOf(output{}),
+			registration, err := artifact.Registration(RegisteredComponent{
 				Handler: rhandler.HandlerFunc(func(ctx context.Context, inv rhandler.Invocation) (any, error) {
+					// Predicates use trusted instance constants even when they are
+					// not bound to input fields. Never inherit the parent's values.
+					got, ok := constant.FromContext(ctx).Lookup("dataset")
+					if ok != (values != nil) || (ok && got != "configured") {
+						t.Errorf("unexpected component dataset %q, present=%t", got, ok)
+					}
 					var dependencies struct {
 						SQLConst0 string `parameter:"SQLConst0,kind=const,in=Table,required=true"`
 					}
@@ -59,7 +64,15 @@ func TestIndexedRuntimeBindsCanonicalConstantsInHandler(t *testing.T) {
 					}
 					return &output{Table: dependencies.SQLConst0}, nil
 				}),
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
+			parent, err := constant.New(map[string]string{"dataset": "parent"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := constant.WithContext(t.Context(), parent)
 			runtime, err := NewIndexedRuntime([]*spec.Component{artifact.Component}, nil, constantComponentLoader{registration})
 			if err != nil {
 				t.Fatal(err)
@@ -74,8 +87,8 @@ func TestIndexedRuntimeBindsCanonicalConstantsInHandler(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					request := testharness.NewRequest(http.MethodGet, "/lazy-constants").WithQuery(url.Values{"Table": {"client"}, "SQLConst0": {"client"}})
-					actual, err := executeTestRoute(t, runtime, context.Background(), request)
+					request := testharness.NewRequest(http.MethodGet, "/lazy-constants").WithQuery(url.Values{"Table": {"client"}, "SQLConst0": {"client"}, "dataset": {"client"}})
+					actual, err := executeTestRoute(t, runtime, ctx, request)
 					if err != nil {
 						t.Error(err)
 						return
