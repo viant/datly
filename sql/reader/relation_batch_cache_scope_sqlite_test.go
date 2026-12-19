@@ -17,12 +17,16 @@ import (
 )
 
 func TestSingletonBatchCacheScopeSQLite(t *testing.T) {
-	for _, mode := range []string{"lazy", "warm"} {
+	for _, mode := range []string{"lazy", "warm", "bounded lazy", "bounded warm"} {
 		for _, offset := range []int{2, 5} {
 			t.Run(fmt.Sprintf("%s/%d", mode, offset), func(t *testing.T) {
-				h, cfg := scalarBatchFixture(t, 2)
+				var limit []int
+				if mode == "bounded lazy" || mode == "bounded warm" {
+					limit = []int{2}
+				}
+				h, cfg := scalarBatchFixture(t, 2, limit...)
 				view := cfg.Plan.Root.View.Relations[0].Of.View
-				if mode == "warm" {
+				if mode == "warm" || mode == "bounded warm" {
 					view.Cache = &data.Cache{Warmup: &spec.CacheWarmupSettings{IndexColumn: "parent_id"}}
 				}
 				native, err := (cacheconfig.Config{Identity: "batch/children", Settings: &spec.CacheSettings{Enabled: true, Location: t.TempDir(), TTL: "1m"}}).New()
@@ -31,7 +35,7 @@ func TestSingletonBatchCacheScopeSQLite(t *testing.T) {
 				execution, err := reader.NewExecution(cfg)
 				require.NoError(t, err)
 				binder := sourceGuardBinder{xstate.Selectors{&xstate.NamedSelector{Name: "children", Selector: xstate.Selector{Limit: 1, Offset: offset}}}}
-				if mode == "warm" {
+				if mode == "warm" || mode == "bounded warm" {
 					count, err := execution.Warmup(t.Context(), dexec.ReaderWarmupInvocation{Input: &struct{}{}, Request: dexec.ReaderWarmupRequest{View: "children"}})
 					require.NoError(t, err)
 					require.Equal(t, 4, count)
@@ -66,7 +70,7 @@ func TestSingletonBatchCacheScopeSQLite(t *testing.T) {
 				require.NoError(t, err)
 				check(first)
 				require.Len(t, queries, 3)
-				if mode == "warm" {
+				if mode == "warm" || mode == "bounded warm" {
 					for _, m := range ec.Metrics {
 						if m.View == "children" {
 							for _, q := range m.Executions {

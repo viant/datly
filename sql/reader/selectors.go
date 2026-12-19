@@ -140,7 +140,7 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 					if field != nil && !ambiguous {
 						// Output-only Fields affect the same stored row's mask.
 						canonical := strings.TrimSpace(name)
-						if effectiveFieldSelection(view, session.fieldSelection) != spec.FieldSelectionOutputOnly {
+						if effectiveFieldSelection(view, session.fieldSelection.forView(view)) != spec.FieldSelectionOutputOnly {
 							canonical = field.Column
 						}
 						names[i] = canonical
@@ -165,15 +165,21 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 					return nil, failure
 				}
 
-				// Output-only Fields no longer reach SQL projection. Retain the
-				// native projection owner's validation for names absent from the
-				// compiled public shape (including source-only aliases).
-				if kind == 0 && resolved == nil && effectiveFieldSelection(view, session.fieldSelection) == spec.FieldSelectionOutputOnly {
+				// A later computed field can require the complete view. Retain
+				// unresolved names until the view's read mode is known so the
+				// same projection validation runs regardless of field order.
+				if kind == 0 && resolved == nil {
 					responseFields = append(responseFields, name)
 				}
 
 				if resolved != nil && resolved.OutputOnly && view.IsGroupable() {
 					return nil, invalidSelectorField(name, "output-only selection is not supported for grouped views")
+				}
+				if kind == 0 && resolved != nil && resolved.OutputOnly && session.fieldSelection.invocation == spec.FieldSelectionQuery {
+					if session.fieldSelection.computed == nil {
+						session.fieldSelection.computed = make(map[*data.View]bool)
+					}
+					session.fieldSelection.computed[view] = true
 				}
 				if resolved != nil && (resolved.Holder || (dsql.ProjectionNames{resolved.PublicName, resolved.GoName}).Matches(name)) {
 					// Keep the encoder-approved field identity after resolving a
@@ -184,7 +190,7 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 				}
 			}
 		}
-		if len(responseFields) > 0 {
+		if len(responseFields) > 0 && effectiveFieldSelection(view, session.fieldSelection.forView(view)) == spec.FieldSelectionOutputOnly {
 			if planned := session.Artifact.ViewPlanFor(view); planned != nil && planned.responseMembership != nil {
 				if _, projectionErr := planned.responseMembership.Columns(responseFields); projectionErr != nil {
 					if owned := session.selectorError(view, projectionErr, session.selectorOwned); owned != nil {
@@ -242,7 +248,7 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 	if plan := session.Artifact.selectorCompanion; plan != nil && (!plan.DeferredPage() || session.Artifact.staticProjection == nil) {
 		if plan.DeferredNumeric() {
 			root := session.Artifact.Root.View
-			fields := viewProjection(root, result[root], session.fieldSelection)
+			fields := viewProjection(root, result[root], session.fieldSelection.forView(root))
 			if len(fields) > 0 && root.Spec.Source != nil {
 				// Use the normal projection owner only when checked source analysis can
 				// prove membership without evaluating a template. Uncertain membership
@@ -299,7 +305,7 @@ func resolveInvocationSelectors(ctx context.Context, session *Session, input ref
 	}
 	if plan := session.Artifact.selectorCompanion; plan != nil && plan.DeferredPage() {
 		root := session.Artifact.Root.View
-		finalFields := viewProjection(root, result[root], session.fieldSelection)
+		finalFields := viewProjection(root, result[root], session.fieldSelection.forView(root))
 		if session.Artifact.staticProjection != nil {
 			selection, err := session.Artifact.staticProjection.Select(finalFields)
 			if err != nil {

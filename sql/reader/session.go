@@ -34,7 +34,7 @@ type Output struct {
 type Session struct {
 	relationDependencies *relationDependencies
 	emptyLookup          *emptyLookupPlan
-	fieldSelection       spec.FieldSelectionMode
+	fieldSelection       fieldSelectionModes
 	selectorPresentation map[*data.View][]data.SelectorField
 	selectorOutputRoot   *dexec.SelectorOutputRoot
 	publicOutputIndexes  [][]int

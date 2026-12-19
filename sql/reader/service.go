@@ -157,7 +157,7 @@ func (s *Service) readBound(ctx context.Context, session *Session, input reflect
 		rsql.WithBuilderView(root.View), rsql.WithBuilderSelectorPresentation(session.selectorPresentation[root.View]),
 		rsql.WithBuilderCriteriaCompiler(root.Criteria),
 		rsql.WithBuilderSelector(rootSelector),
-		rsql.WithBuilderProjection(viewProjection(root.View, rootSelector, session.fieldSelection)),
+		rsql.WithBuilderProjection(viewProjection(root.View, rootSelector, session.fieldSelection.forView(root.View))),
 		rsql.WithBuilderResponseFields(session.responseFields[root.View]),
 		rsql.WithBuilderInput(input.Elem()),
 		rsql.WithBuilderParameterResolver(session.Parameters),
@@ -368,7 +368,7 @@ func (s *Service) relationWork(session *Session, input reflect.Value, binder xha
 	if collector == nil {
 		return relationWorkGroup{}
 	}
-	children := session.relationCollectors(collector, selectorStatelet(collector.View(), selectors.forView(collector.View()), session.fieldSelection))
+	children := session.relationCollectors(collector, selectorStatelet(collector.View(), selectors.forView(collector.View()), session.fieldSelection.forView(collector.View())))
 	batch := relationWorkGroup{work: make([]relationWork, 0, len(children))}
 	var selected map[string]int
 	if dependencies != nil && len(dependencies.after) != 0 {

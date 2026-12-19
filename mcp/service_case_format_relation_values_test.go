@@ -94,6 +94,9 @@ func testExposureCaseFormatRootChildSelectorValues(t *testing.T, afterRelation b
 		expected string
 		bad      bool
 	}{
+		{"computed field consumes unrequested children", map[string]any{"fields": []string{"childCount"}}, `{"data":[{"childCount":2},{"childCount":2},{"childCount":2}]}`, false},
+		{"unknown field before computed", map[string]any{"fields": []string{"missing", "childCount"}}, "", true},
+		{"unknown field after computed", map[string]any{"fields": []string{"childCount", "missing"}}, "", true},
 		{"root and child values", map[string]any{"fields": []string{"sampleSeen1Day", "children"}, "orderBy": "sampleSeen1Day DESC", "criteria": "sampleSeen1Day >= 20", "limit": 1, "offset": 1, "childFields": []string{"sampleSeen1Day"}, "childOrderBy": "sampleSeen1Day DESC", "childCriteria": "sampleSeen1Day >= 21", "childLimit": 1, "childOffset": 1}, `{"data":[{"sampleSeen1Day":20,"children":[{"sampleSeen1Day":21}]}]}`, false},
 		{"root and child pages", map[string]any{"fields": []string{"sampleSeen1Day", "children"}, "orderBy": "sampleSeen1Day DESC", "limit": 1, "page": 2, "childFields": []string{"sampleSeen1Day"}, "childOrderBy": "sampleSeen1Day DESC", "childLimit": 1, "childPage": 2}, `{"data":[{"sampleSeen1Day":20,"children":[{"sampleSeen1Day":21}]}]}`, false},
 		{"quoted root and child fields", map[string]any{"fields": []string{`"sampleSeen1Day"`, "children"}, "orderBy": "sampleSeen1Day DESC", "limit": 1, "childFields": []string{`"sampleSeen1Day"`}, "childOrderBy": "sampleSeen1Day DESC", "childLimit": 1}, `{"data":[{"sampleSeen1Day":30,"children":[{"sampleSeen1Day":32}]}]}`, false},

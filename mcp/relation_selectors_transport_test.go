@@ -9,8 +9,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viant/datly/bootstrap"
 	gateway "github.com/viant/datly/gateway/http"
@@ -22,6 +25,7 @@ import (
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
 	"github.com/viant/mcp-protocol/schema"
+	"github.com/viant/sqlx/testutil/sqlfault"
 )
 
 // Public argument identities and HTTP names intentionally differ. Selector
@@ -85,7 +89,17 @@ func TestRelationSelectorsNativeMCPMatchesHTTP(t *testing.T) {
 	component := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Name: "RelationSelectors"}, RootView: root, Routes: []*spec.Route{{Method: "GET", Path: "/relation-selectors", MCP: []*spec.MCPExposure{{Kind: spec.MCPExposureTool, Name: "relations.select"}}}}}
 	artifact, err := bootstrap.BuildArtifact(bootstrap.ArtifactInput{Component: component, InputType: reflect.TypeFor[relationSelectorsInput](), OutputType: reflect.TypeFor[relationSelectorsOutput](), DirectViewField: "Data"})
 	require.NoError(t, err)
-	reader, err := artifact.ReaderCompilation().NewExecution(bootstrap.ReaderRuntimeConfig{SQL: &dsql.SQLComponent{DB: db.DB}})
+	var mu sync.Mutex
+	var queries []string
+	observed := db.FaultDB(t, func(_ context.Context, call sqlfault.Call) error {
+		if call.Phase == "query" && !strings.Contains(call.SQL, "sqlite_version()") {
+			mu.Lock()
+			queries = append(queries, call.SQL)
+			mu.Unlock()
+		}
+		return nil
+	})
+	reader, err := artifact.ReaderCompilation().NewExecution(bootstrap.ReaderRuntimeConfig{SQL: &dsql.SQLComponent{DB: observed}})
 	require.NoError(t, err)
 	registered, err := artifact.Registration(druntime.RegisteredComponent{Reader: reader})
 	require.NoError(t, err)
@@ -124,6 +138,44 @@ func TestRelationSelectorsNativeMCPMatchesHTTP(t *testing.T) {
 		}
 	}
 	handler := gateway.NewHandler(runtime, nil, "test")
+	t.Run("narrow and full reads alternate without shared projection state", func(t *testing.T) {
+		for _, tc := range []struct {
+			args  map[string]any
+			reads int
+			first string
+		}{
+			{map[string]any{"fields": []string{"id"}}, 1, `{"id":1}`},
+			{map[string]any{"fields": []string{"matches"}, "matchFields": []string{"label"}}, 2,
+				`{"matches":[{"label":"match-11"},{"label":"match-12"},{"label":"match-13"}]}`},
+			{map[string]any{}, 3, ""},
+			{map[string]any{"fields": "id"}, 1, `{"id":1}`},
+		} {
+			mu.Lock()
+			queries = nil
+			mu.Unlock()
+			result, err := native.CallTool(t.Context(), &schema.CallToolRequestParams{Name: "relations.select", Arguments: tc.args})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.False(t, result.IsError != nil && *result.IsError, "%+v", result)
+			mu.Lock()
+			reads := append([]string(nil), queries...)
+			mu.Unlock()
+			require.Len(t, reads, tc.reads, "%v", reads)
+			if tc.reads == 1 {
+				require.NotContains(t, strings.ToLower(reads[0]), "name")
+			}
+			raw, err := json.Marshal(result.StructuredContent)
+			require.NoError(t, err)
+			var output struct{ Data []json.RawMessage }
+			require.NoError(t, json.Unmarshal(raw, &output))
+			require.Len(t, output.Data, 3)
+			if tc.first != "" {
+				require.JSONEq(t, tc.first, string(output.Data[0]))
+			} else {
+				require.Contains(t, string(output.Data[0]), "details")
+			}
+		}
+	})
 	for _, tc := range []struct {
 		name                                string
 		args                                map[string]any
@@ -210,4 +262,34 @@ func TestRelationSelectorsNativeMCPMatchesHTTP(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("scalar lookup does not load large relations", func(t *testing.T) {
+		require.NoError(t, db.ExecStatements(ctx,
+			"DELETE FROM details", "DELETE FROM matches", "DELETE FROM parents",
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO parents SELECT i,'parent-'||i FROM n",
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000) INSERT INTO matches SELECT i,1+i%1000,'match-'||i FROM n"))
+		for iteration := 0; iteration < 2; iteration++ {
+			mu.Lock()
+			queries = nil
+			mu.Unlock()
+			started := time.Now()
+			result, err := native.CallTool(t.Context(), &schema.CallToolRequestParams{
+				Name: "relations.select", Arguments: map[string]any{"fields": []string{"id", "name"}, "limit": 1000},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.False(t, result.IsError != nil && *result.IsError)
+			raw, err := json.Marshal(result.StructuredContent)
+			require.NoError(t, err)
+			var output struct{ Data []json.RawMessage }
+			require.NoError(t, json.Unmarshal(raw, &output))
+			require.Len(t, output.Data, 1000)
+			require.JSONEq(t, `{"id":1000,"name":"parent-1000"}`, string(output.Data[999]))
+			mu.Lock()
+			count := len(queries)
+			mu.Unlock()
+			t.Logf("iteration=%d data queries=%d bytes=%d elapsed=%v", iteration, count, len(raw), time.Since(started))
+			assert.Equal(t, 1, count)
+		}
+	})
 }

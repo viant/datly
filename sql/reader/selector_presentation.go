@@ -12,17 +12,35 @@ import (
 	dsql "github.com/viant/datly/sql"
 )
 
+// fieldSelectionModes belongs to one invocation. Resolve hook dependencies
+// once when validating Fields, before SQL, relation and cache planning.
+type fieldSelectionModes struct {
+	invocation spec.FieldSelectionMode
+	computed   map[*data.View]bool
+}
+
+func (m fieldSelectionModes) forView(view *data.View) spec.FieldSelectionMode {
+	if m.invocation == spec.FieldSelectionQuery {
+		if m.computed[view] {
+			return spec.FieldSelectionOutputOnly
+		}
+		// Use the authored mode, including an explicit outputOnly policy.
+		return ""
+	}
+	return m.invocation
+}
+
 // prepareSelectorPresentation resolves exposure names against this compiled
 // reader's exact row graph. It never changes shared view metadata.
 func (s *Session) prepareSelectorPresentation(ctx context.Context) error {
-	s.fieldSelection = exec.PresentedSelectorFieldSelection(ctx, s.Component.Key)
+	s.fieldSelection = fieldSelectionModes{invocation: exec.PresentedSelectorFieldSelection(ctx, s.Component.Key)}
 	s.selectorPresentation = make(map[*data.View][]data.SelectorField)
 	s.selectorOutputRoot = exec.PresentedSelectorOutputRoot(ctx, s.Component.Key)
 	s.publicOutputIndexes = nil
 	s.contractSelectorNames = nil
 	s.selectedContractFields = nil
 	if root := s.selectorOutputRoot; root != nil {
-		if s.OutputType != root.OutputType || s.fieldSelection != spec.FieldSelectionOutputOnly || s.Artifact.Root == nil || s.Artifact.Root.View.Spec.Name != root.View || s.Artifact.DirectOutput || s.Artifact.OutputViewField == root.Path[0] {
+		if s.OutputType != root.OutputType || s.fieldSelection.invocation != spec.FieldSelectionOutputOnly || s.Artifact.Root == nil || s.Artifact.Root.View.Spec.Name != root.View || s.Artifact.DirectOutput || s.Artifact.OutputViewField == root.Path[0] {
 			return fmt.Errorf("public output selection does not match reader root")
 		}
 		return nil

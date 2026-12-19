@@ -50,11 +50,26 @@ func TestInvocationOutputSelectionCannotReuseNarrowWarmupSQLite(t *testing.T) {
 	require.Equal(t, "unsupported", old.([]*selectionModeRow)[0].Class)
 	require.Zero(t, rootQueries.Load(), "old query-shaped selection can reuse the narrow authored warmup")
 	target := dexec.ComponentTarget{Component: component.Key}
-	ctx, err := dexec.EnterSelectorPresentation(t.Context(), target, dexec.NewSelectorPresentation(target, func(reflect.Type, string) ([]dexec.SelectorFieldName, error) { return nil, nil }).WithFieldSelection(spec.FieldSelectionOutputOnly))
+	presentation := dexec.NewSelectorPresentation(target, func(reflect.Type, string) ([]dexec.SelectorFieldName, error) { return nil, nil })
+	query, err := dexec.EnterSelectorPresentation(t.Context(), target, presentation.WithFieldSelection(spec.FieldSelectionQuery))
 	require.NoError(t, err)
-	for iteration := 0; iteration < 2; iteration++ {
+	ids := sourceGuardBinder{xstate.Selectors{&xstate.NamedSelector{Name: "parents", Selector: xstate.Selector{Fields: []string{"id"}}}}}
+	checkIDs := func() {
+		t.Helper()
 		rootQueries.Store(0)
-		value, err := execution.Read(ctx, &struct{}{}, narrow, nil)
+		result, err := execution.Read(query, &struct{}{}, ids, nil)
+		require.NoError(t, err)
+		row := result.([]*selectionModeRow)[0]
+		require.Equal(t, 1, row.ID)
+		require.Empty(t, row.Children)
+		require.Zero(t, rootQueries.Load(), "a scalar request should reuse the narrow warmup")
+	}
+	checkIDs()
+	ctx, err := dexec.EnterSelectorPresentation(t.Context(), target, presentation.WithFieldSelection(spec.FieldSelectionOutputOnly))
+	require.NoError(t, err)
+	for iteration, readCtx := range []context.Context{query, query, ctx} {
+		rootQueries.Store(0)
+		value, err := execution.Read(readCtx, &struct{}{}, narrow, nil)
 		require.NoError(t, err)
 		row := value.([]*selectionModeRow)[0]
 		require.Equal(t, "banner", row.Class)
@@ -65,5 +80,6 @@ func TestInvocationOutputSelectionCannotReuseNarrowWarmupSQLite(t *testing.T) {
 		} else {
 			require.Zero(t, rootQueries.Load(), "complete exact-query cache is reusable")
 		}
+		checkIDs()
 	}
 }
