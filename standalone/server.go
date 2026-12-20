@@ -158,6 +158,7 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 		return nil, fmt.Errorf("linked Async options require Jobs configuration")
 	}
 	providers := append([]locator.Provider(nil), options.Providers...)
+	var jwtProvider *authprovider.Service
 	if options.Config.JwtSigner != nil || options.Config.Cognito != nil || options.Config.Firebase != nil || options.DefaultAuthenticator != nil {
 		service, authErr := authprovider.New(ctx, authprovider.Config{
 			Default: options.DefaultAuthenticator, JWTValidator: options.Config.JWTValidator, JWTSigner: options.Config.JwtSigner,
@@ -166,13 +167,13 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 		if authErr != nil {
 			return nil, authErr
 		}
-		providers = append(providers, handlerprovider.Static(xauth.ProviderKind, service))
+		jwtProvider = service
 	} else if options.Config.JWTValidator != nil {
 		service, authErr := authprovider.NewVerifier(ctx, options.Config.JWTValidator)
 		if authErr != nil {
 			return nil, authErr
 		}
-		providers = append(providers, handlerprovider.Static(xauth.ProviderKind, service))
+		jwtProvider = service
 	}
 	if options.LinkedArtifact != nil {
 		artifact := *options.LinkedArtifact
@@ -190,6 +191,10 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 	types, err := s.source.init(ctx, options.Registry)
 	if err != nil {
 		return nil, err
+	}
+	if jwtProvider != nil {
+		jwtProvider = jwtProvider.WithJWTVerification(s.source.jwtAuth.VerifyIdentity)
+		s.source.providers = append(s.source.providers, handlerprovider.Static(xauth.ProviderKind, jwtProvider))
 	}
 	if options.Config.Const != nil {
 		if err = s.source.validateConstants(ctx, types); err != nil {
@@ -470,4 +475,19 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // ServeHTTP serves the published generation. Reload must succeed before serving.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.track(s.httpHandler).ServeHTTP(w, r)
+}
+
+// JobCredential signs only inside a live jobs.Service execution. Application
+// code validates ownership and supplies its claims. No transport exposes this method.
+func (s *Server) JobCredential(ctx context.Context, tenantID string, claims map[string]any) (context.Context, string, error) {
+	if s == nil || s.source == nil || s.source.jwtAuth == nil {
+		return nil, "", errors.New("job authentication is unavailable")
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, "", application.ErrClosed
+	}
+	return s.source.jwtAuth.JobCredential(ctx, tenantID, claims)
 }

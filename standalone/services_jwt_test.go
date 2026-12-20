@@ -15,12 +15,14 @@ import (
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	gateway "github.com/viant/datly/gateway/http"
+	"github.com/viant/datly/internal/jobctx"
 	"github.com/viant/datly/runtime/auth"
 	"github.com/viant/datly/standalone/config"
 	fixture "github.com/viant/datly/standalone/testdata/app"
 	"github.com/viant/datly/standalone/testdata/app/authrecords"
 	"github.com/viant/scy"
 	"github.com/viant/scy/auth/jwt/verifier"
+	xexec "github.com/viant/xdatly/handler/exec"
 )
 
 func TestConfiguredWarmupJWTIsNotAdministrator(t *testing.T) {
@@ -91,16 +93,27 @@ SELECT records.* FROM (SELECT id,name FROM records WHERE id=:ID) records`, filep
 			}
 		})
 	}
-	internal, err := s.source.warmupAuth.WarmupCredential(context.Background())
+	internal, err := s.source.jwtAuth.WarmupCredential(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ordinary := httptest.NewRequest("GET", "/protected/1", nil)
-	ordinary.Header.Set("X-Read", "read-key")
-	ordinary.Header.Set("Authorization", internal)
-	rejected := httptest.NewRecorder()
-	s.manager.ServeHTTP(rejected, ordinary)
-	if rejected.Code != 401 {
-		t.Fatalf("ordinary GET accepted internal warmup JWT: %d %s", rejected.Code, rejected.Body.String())
+	job := xexec.JobContext{JobID: "example", UserID: "1"}
+	values := map[string]any{"iss": "https://identity.example", "sub": "member"}
+	if _, _, err = s.JobCredential(xexec.WithJob(t.Context(), job), "tenant", values); err == nil {
+		t.Fatal("metadata alone authorized signing")
+	}
+	_, worker, err := s.JobCredential(jobctx.WithClaim(t.Context(), job), "tenant", values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for purpose, bearer := range map[string]string{"warmup": internal, "job": worker} {
+		ordinary := httptest.NewRequest("GET", "/protected/1", nil)
+		ordinary.Header.Set("X-Read", "read-key")
+		ordinary.Header.Set("Authorization", bearer)
+		rejected := httptest.NewRecorder()
+		s.manager.ServeHTTP(rejected, ordinary)
+		if rejected.Code != 401 {
+			t.Fatalf("ordinary GET with %s JWT returned %d, want 401", purpose, rejected.Code)
+		}
 	}
 }

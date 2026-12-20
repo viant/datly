@@ -156,3 +156,26 @@ Only an explicitly configured application error hook should call
 `FailedCredential()` to reproduce an existing public error contract. Ordinary
 formatting and JSON serialization do not include the retained credential.
 The codec remains the native verifier for warmup, replay and authorization.
+
+## Internal credentials for warmup and claimed jobs
+
+A standalone server with a JWT validator creates one in-memory RSA key pair.
+The public verifier and JWKS never include that key. Cache warmup uses the
+`datly:cache-warmup` audience only in a trusted warmup phase. Job credentials
+use `datly:async-job` and expire after one minute. They carry no warmup
+capability. Signing and verification must happen on the same server.
+
+After the SQL claim, `jobs.Service.Run` starts a new execution context.
+`exec.JobFromContext` in xDatly's handler/exec package returns a copy of its
+opaque job and user identifiers. Setting metadata alone cannot authorize a job.
+The application must validate ownership and any required lease before calling
+`Server.JobCredential(ctx, tenantID, claims)`. Provide the issuer and subject
+in the claims and map application-specific identifiers from the validated
+owner. The runtime reserves the audience, timestamps, job_id and jti.
+
+Use the returned context and Bearer credential together for in-process
+component invocation. Never persist the credential or forward it over HTTP.
+Declared JwtClaim inputs and the VendorJWT authenticator validate the exact
+credential against the live execution. The raw verifier remains external only.
+Applications must recheck current authorization. Ordinary async replay keeps
+its original verification path when no internal credential is requested.

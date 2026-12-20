@@ -81,7 +81,7 @@ func New(ctx context.Context, config Config) (*Service, error) {
 	if err := result.verifier.Init(ctx); err != nil {
 		return nil, fmt.Errorf("initialize JWT verifier: %w", err)
 	}
-	result.authenticators[xauth.VendorJWT] = &jwtAuthenticator{verifier: result.verifier}
+	result.authenticators[xauth.VendorJWT] = &jwtAuthenticator{verify: result.verifier.VerifyClaims}
 	if config.Cognito != nil {
 		service, err := cognito.New(ctx, config.Cognito)
 		if err != nil {
@@ -115,7 +115,7 @@ func NewVerifier(ctx context.Context, config *verifier.Config) (*Service, error)
 		return nil, fmt.Errorf("initialize JWT verifier: %w", err)
 	}
 	result := &Service{verifier: service, authenticators: map[xauth.Vendor]xauth.Authenticator{}}
-	result.authenticators[xauth.VendorJWT] = &jwtAuthenticator{verifier: service}
+	result.authenticators[xauth.VendorJWT] = &jwtAuthenticator{verify: service.VerifyClaims}
 	return result, nil
 }
 

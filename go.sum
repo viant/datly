@@ -1164,6 +1164,8 @@ github.com/viant/x v0.6.1-0.20261106041415-0487ec66884b h1:0JPaEl3YxP6IvqX6dJGd+
 github.com/viant/x v0.6.1-0.20261106041415-0487ec66884b/go.mod h1:Ud4v5LGA8uA0EfmuO4H0t0YgAq2FNLnh3ydQUjBdaLI=
 github.com/viant/xdatly v1.0.1-0.20261120212912-e82b9d2b3724 h1:c0Xf7u25h00jCCEvFw5s67rkJIAOcGQbfa3r6TSfQ0c=
 github.com/viant/xdatly v1.0.1-0.20261120212912-e82b9d2b3724/go.mod h1:BjRu2N3yexqbnzp/NoFqvp1RYtqNIggQ5Q7edpC65j4=
+github.com/viant/xdatly v1.0.1-0.20261220072250-bb0d2e9fa953 h1:Y77opJnFSlraRYj1ODsMK9gEZrbgbdwyhlMmfD2+Ltk=
+github.com/viant/xdatly v1.0.1-0.20261220072250-bb0d2e9fa953/go.mod h1:BjRu2N3yexqbnzp/NoFqvp1RYtqNIggQ5Q7edpC65j4=
 github.com/viant/xlsy v0.3.2-0.20261116092351-baa9ff16d7d4 h1:ibq5RGGxtNUbKackm6a/UGfpPEbx97BBAzGKJkURLac=
 github.com/viant/xlsy v0.3.2-0.20261116092351-baa9ff16d7d4/go.mod h1:cptsSzUEN4JqhiMcObdiKm67Q6lTiPDJpVjD+/SeekQ=
 github.com/viant/xmlify v0.1.2-0.20260914155716-e525a8788fd0 h1:KOvP8KJgM8+SmrsnPOOnZ6EPhAvivMj7dS/QCfBk++U=

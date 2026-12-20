@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	dexec "github.com/viant/datly/exec"
+	"github.com/viant/datly/internal/jobctx"
 	xasync "github.com/viant/xdatly/async"
 	xhandler "github.com/viant/xdatly/handler"
+	xexec "github.com/viant/xdatly/handler/exec"
 	xreader "github.com/viant/xdatly/reader"
 	xresponse "github.com/viant/xdatly/response"
 	"time"
@@ -171,6 +173,11 @@ func (s *Service) Run(ctx context.Context, id string) (result any, err error) {
 		return nil, publicErr
 	}
 	executionCtx = (Invocation{Job: public, Type: xasync.InvocationTypeEvent}).Context(executionCtx)
+	identity := xexec.JobContext{JobID: record.ID}
+	if record.UserID != nil {
+		identity.UserID = *record.UserID
+	}
+	executionCtx = jobctx.WithClaim(executionCtx, identity)
 	executed, executionErr := execution.Execute(executionCtx)
 	if executed != nil {
 		completion = executed.Outcome

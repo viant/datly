@@ -4,6 +4,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -14,11 +15,9 @@ import (
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/viant/datly/internal/logging"
-	"github.com/viant/scy"
 	"github.com/viant/scy/auth/jwt"
 	"github.com/viant/scy/auth/jwt/verifier"
 	xcodec "github.com/viant/xdatly/codec"
-	handlerexec "github.com/viant/xdatly/handler/exec"
 )
 
 const JwtClaim = "JwtClaim"
@@ -31,8 +30,10 @@ type Config struct {
 	// RetainFailedCredential enables deliberate legacy error-response parity.
 	// The credential is private to VerificationFailure and never formatted.
 	RetainFailedCredential bool
-	// InternalWarmupJWT enables the embedded RSA credential for cache warmup only.
+	// InternalWarmupJWT enables credentials scoped to cache warmup.
 	InternalWarmupJWT bool
+	// InternalJobJWT enables short-lived credentials for claimed job executions.
+	InternalJobJWT bool
 	// InternalWarmupClaims adds trusted application claims to the warmup-only JWT.
 	InternalWarmupClaims map[string]any
 }
@@ -51,12 +52,12 @@ type ClaimPolicy struct {
 // Service is an application-configured codec factory. Pass it through the
 // existing bootstrap CodecFactory input; only declared JwtClaim inputs use it.
 type Service struct {
-	verifier               *verifier.Service
-	warmupVerifier         *verifier.Service
-	warmupSigner           *rsa.PrivateKey
-	warmupClaimsJSON       []byte
-	policy                 ClaimPolicy
-	retainFailedCredential bool
+	verifier                   *verifier.Service
+	internalKey                *rsa.PrivateKey
+	warmupEnabled, jobsEnabled bool
+	warmupClaimsJSON           []byte
+	policy                     ClaimPolicy
+	retainFailedCredential     bool
 }
 
 func New(ctx context.Context, config *Config) (*Service, error) {
@@ -113,15 +114,14 @@ func New(ctx context.Context, config *Config) (*Service, error) {
 			}
 			result.warmupClaimsJSON = claimsJSON
 		}
-		key, public, err := internalWarmupKey()
+	}
+	result.warmupEnabled, result.jobsEnabled = config.InternalWarmupJWT, config.InternalJobJWT
+	if result.warmupEnabled || result.jobsEnabled {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("generate internal JWT key: %w", err)
 		}
-		internal := verifier.New(&verifier.Config{RSA: []*scy.Resource{{URL: "datly-internal-warmup", Data: public}}})
-		if err := internal.Init(ctx); err != nil {
-			return nil, fmt.Errorf("initialize internal warmup JWT verifier: %w", err)
-		}
-		result.warmupSigner, result.warmupVerifier = key, internal
+		result.internalKey = key
 	}
 	return result, nil
 }
@@ -132,7 +132,7 @@ func (s *Service) WarmupCredential(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if s == nil || s.warmupSigner == nil {
+	if s == nil || !s.warmupEnabled {
 		return "", fmt.Errorf("internal warmup JWT is not enabled")
 	}
 	expires := time.Now().Add(time.Minute)
@@ -148,20 +148,7 @@ func (s *Service) WarmupCredential(ctx context.Context) (string, error) {
 	if _, ok := claims["sub"]; !ok {
 		claims["sub"] = "datly-internal-warmup"
 	}
-	claims["exp"] = expires.Unix()
-	if s.policy.Issuer != "" {
-		claims["iss"] = s.policy.Issuer
-	}
-	if s.policy.Audience != "" {
-		claims["aud"] = s.policy.Audience
-	} else if len(s.policy.Audiences) > 0 {
-		claims["aud"] = s.policy.Audiences[0]
-	}
-	token, err := jwtv5.NewWithClaims(jwtv5.SigningMethodRS256, claims).SignedString(s.warmupSigner)
-	if err != nil {
-		return "", err
-	}
-	return "Bearer " + token, nil
+	return s.sign(claims, warmupAudience, expires)
 }
 
 func (s *Service) New(config *xcodec.Config, _ ...xcodec.Option) (xcodec.Instance, error) {
@@ -180,15 +167,10 @@ func (s *Service) New(config *xcodec.Config, _ ...xcodec.Option) (xcodec.Instanc
 	if len(config.Args) != 0 {
 		return nil, fmt.Errorf("JwtClaim does not accept transformation arguments")
 	}
-	return &claimsCodec{verifier: s.verifier, warmupVerifier: s.warmupVerifier, policy: s.policy, retainFailedCredential: s.retainFailedCredential}, nil
+	return &claimsCodec{Service: s}, nil
 }
 
-type claimsCodec struct {
-	verifier               *verifier.Service
-	warmupVerifier         *verifier.Service
-	policy                 ClaimPolicy
-	retainFailedCredential bool
-}
+type claimsCodec struct{ *Service }
 
 func (c *claimsCodec) Value(ctx context.Context, raw any, _ ...xcodec.Option) (any, error) {
 	if err := ctx.Err(); err != nil {
@@ -205,14 +187,7 @@ func (c *claimsCodec) Value(ctx context.Context, raw any, _ ...xcodec.Option) (a
 	if len(parts) != 1 {
 		return nil, fmt.Errorf("JwtClaim requires a token or Bearer credential")
 	}
-	var claims *jwt.Claims
-	var err error
-	if c.warmupVerifier != nil && handlerexec.IsCacheWarmup(ctx) {
-		claims, err = c.warmupVerifier.VerifyClaims(ctx, parts[0])
-	}
-	if claims == nil {
-		claims, err = c.verifier.VerifyClaims(ctx, parts[0])
-	}
+	claims, internal, err := c.verify(ctx, parts[0])
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("verify JWT: %w", err)
@@ -232,7 +207,7 @@ func (c *claimsCodec) Value(ctx context.Context, raw any, _ ...xcodec.Option) (a
 	if c.policy.Issuer != "" && claims.Issuer != c.policy.Issuer {
 		return nil, fmt.Errorf("JWT issuer does not match the configured policy")
 	}
-	if !c.policy.SkipAudienceCheck && (c.policy.Audience != "" || len(c.policy.Audiences) > 0) {
+	if !internal && !c.policy.SkipAudienceCheck && (c.policy.Audience != "" || len(c.policy.Audiences) > 0) {
 		matched := c.policy.Audience != "" && claims.VerifyAudience(c.policy.Audience, true)
 		for _, audience := range c.policy.Audiences {
 			if claims.VerifyAudience(audience, true) {
