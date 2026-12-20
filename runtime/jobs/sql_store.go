@@ -5,16 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
 	sqlxio "github.com/viant/sqlx/io"
 	"github.com/viant/sqlx/io/insert"
 	sqlxread "github.com/viant/sqlx/io/read"
 	"github.com/viant/sqlx/io/update"
 	"github.com/viant/sqlx/metadata/info"
 	xasync "github.com/viant/xdatly/async"
-	"reflect"
-	"strings"
-	"sync"
-	"time"
 )
 
 var ErrNotFound = errors.New("job not found")
@@ -31,6 +33,8 @@ type SQLStore struct {
 	inserter    *insert.Service
 	completer   *update.Service
 	deactivator *update.Service
+	waitLimit   int
+	runLimit    int
 }
 
 func NewSQLStore(ctx context.Context, config SQLConfig) (*SQLStore, error) {
@@ -72,13 +76,39 @@ func NewSQLStore(ctx context.Context, config SQLConfig) (*SQLStore, error) {
 		names = append(names, name)
 	}
 	result := &SQLStore{db: db, table: table, projection: strings.Join(names, ", "), dialect: &dialect, inserter: inserter, completer: completer, deactivator: deactivator}
-	// Fail at configuration time if the configured table is missing or unreadable.
-	_, err = result.read(ctx, "WHERE 1 = 0")
+	err = result.inspectTable(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("initialize original job table (DisableTableCreation=%t): %w", config.DisableTableCreation, err)
 	}
 	return result, nil
 }
+
+// Reuse the startup projection check to identify legacy signed MySQL INT
+// columns. Newer tables may have widened either duration independently.
+func (s *SQLStore) inspectTable(ctx context.Context) error {
+	s.waitLimit, s.runLimit = math.MaxInt, math.MaxInt
+	if !strings.EqualFold(s.dialect.Product.Name, "MySQL") {
+		_, err := s.read(ctx, "WHERE 1 = 0")
+		return err
+	}
+	columns, err := sqlxio.DetectColumns(ctx, s.db, "SELECT "+s.projection+" FROM "+s.table+" WHERE 1 = 0")
+	if err != nil {
+		return err
+	}
+	for _, col := range columns {
+		if !strings.EqualFold(col.Type, "INT") {
+			continue
+		}
+		switch strings.ToLower(col.Name) {
+		case "waittimeinmcs":
+			s.waitLimit = math.MaxInt32
+		case "runtimeinmcs":
+			s.runLimit = math.MaxInt32
+		}
+	}
+	return nil
+}
+
 func (s *SQLStore) Create(ctx context.Context, r *Record) error {
 	if err := r.validate(); err != nil {
 		return err
@@ -110,7 +140,21 @@ func (s *SQLStore) read(ctx context.Context, query string, args ...any) ([]*Reco
 		}
 	}()
 	var result []*Record
-	err = reader.QueryAll(ctx, func(row any) error { result = append(result, row.(*Record)); return nil }, args...)
+	err = reader.QueryAll(ctx, func(row any) error {
+		r := row.(*Record)
+		// Only a saturated counter needs reconstruction. Timestamp precision
+		// is table-specific, so keep the stored lower bound after rounding.
+		if r.StartTime != nil {
+			if r.WaitTimeInMcs == s.waitLimit && !r.CreationTime.IsZero() {
+				r.WaitTimeInMcs = max(r.WaitTimeInMcs, elapsedMicros(r.CreationTime, *r.StartTime))
+			}
+			if r.RunTimeInMcs == s.runLimit && r.EndTime != nil {
+				r.RunTimeInMcs = max(r.RunTimeInMcs, elapsedMicros(*r.StartTime, *r.EndTime))
+			}
+		}
+		result = append(result, r)
+		return nil
+	}, args...)
 	return result, err
 }
 func (s *SQLStore) changed(count int64, err error) error {

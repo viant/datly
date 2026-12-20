@@ -29,12 +29,12 @@ func (s *SQLStore) claim(ctx context.Context, r *Record, now time.Time) error {
 	if !r.active(now) {
 		return ErrTransition
 	}
-	wait := int(now.Sub(r.CreationTime).Microseconds())
+	wait := elapsedMicros(r.CreationTime, now)
 	// SQLX's identity updater cannot express nullable deactivation and expiry
 	// inequalities. Keep this bounded CAS in the job policy, with native dialect
 	// placeholders; row mapping and ordinary writes remain SQLX-owned.
 	query := s.dialect.EnsurePlaceholders("UPDATE " + s.table + " SET Status = ?, StartTime = ?, WaitTimeInMcs = ? WHERE ID = ? AND Status = ? AND (Deactivated = ? OR Deactivated IS NULL) AND (ExpiryTime IS NULL OR ExpiryTime > ?)")
-	result, err := s.db.ExecContext(ctx, query, xasync.StatusRunning, now, wait, r.ID, xasync.StatusPending, false, now)
+	result, err := s.db.ExecContext(ctx, query, xasync.StatusRunning, now, min(wait, s.waitLimit), r.ID, xasync.StatusPending, false, now)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func (s *SQLStore) claim(ctx context.Context, r *Record, now time.Time) error {
 	return nil
 }
 func (s *SQLStore) complete(ctx context.Context, r *Record) error {
-	count, err := s.completer.Exec(ctx, &completionUpdate{Status: r.Status, EndTime: r.EndTime, ExpiryTime: r.ExpiryTime, RunTimeInMcs: r.RunTimeInMcs, Error: r.Error, Metrics: r.Metrics, SQLQuery: r.SQLQuery, CacheKey: r.CacheKey, CacheSet: r.CacheSet, CacheNamespace: r.CacheNamespace, ID: r.ID, ExpectedStatus: xasync.StatusRunning, Started: r.StartTime})
+	count, err := s.completer.Exec(ctx, &completionUpdate{Status: r.Status, EndTime: r.EndTime, ExpiryTime: r.ExpiryTime, RunTimeInMcs: min(r.RunTimeInMcs, s.runLimit), Error: r.Error, Metrics: r.Metrics, SQLQuery: r.SQLQuery, CacheKey: r.CacheKey, CacheSet: r.CacheSet, CacheNamespace: r.CacheNamespace, ID: r.ID, ExpectedStatus: xasync.StatusRunning, Started: r.StartTime})
 	return s.changed(count, err)
 }
 

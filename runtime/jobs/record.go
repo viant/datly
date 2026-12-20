@@ -4,9 +4,11 @@ package jobs
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"time"
+
 	xasync "github.com/viant/xdatly/async"
 	xresponse "github.com/viant/xdatly/response"
-	"time"
 )
 
 // Record adds the original persistence-only columns to the existing public SDK model.
@@ -32,10 +34,15 @@ func (r *Record) Public() (*xasync.Job, error) {
 func (r *Record) active(now time.Time) bool {
 	return !r.Deactivated && (r.ExpiryTime == nil || r.ExpiryTime.After(now))
 }
+
+func elapsedMicros(start, end time.Time) int {
+	return int(min(max(end.Sub(start).Microseconds(), 0), math.MaxInt))
+}
+
 func (r *Record) finish(now time.Time, failure error, ttl, errorTTL time.Duration) {
 	r.Status = xasync.StatusDone
 	r.EndTime = &now
-	r.RunTimeInMcs = int(now.Sub(*r.StartTime).Microseconds())
+	r.RunTimeInMcs = elapsedMicros(*r.StartTime, now)
 	if failure != nil {
 		r.Status = xasync.StatusError
 		message := failure.Error()

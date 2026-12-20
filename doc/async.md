@@ -24,6 +24,14 @@ table (default `DATLY_JOBS`). Native SQLX handles typed persistence and dialect
 placeholders. Existing SQLite acceptance does not prove live BigQuery, MySQL,
 PostgreSQL or cloud event delivery.
 
+For MySQL job tables with signed `INT` timing columns, the SQL store caps
+each wait or run counter at 2,147,483,647 microseconds (35m 47.483647s).
+This is a storage limit, not an execution deadline. Datly reads longer
+durations from `CreationTime`, `StartTime` and `EndTime` when the counter
+reaches the limit. Precision then depends on the stored timestamps.
+Direct SQL consumers should use those timestamps for long jobs. Existing
+`BIGINT` columns retain full microsecond counts. No migration is required.
+
 `State` is the inline JSON continuation payload captured by canonical Bindly
 replay plans before Init. It preserves supported request sources and typed
 canonical values without creating a second binder.
