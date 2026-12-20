@@ -1369,11 +1369,60 @@ The host supplies the actual `handler.MessageBus` capability. A binding tag does
 not connect to a broker or allow a client to replace the service implementation.
 The same mechanism can supply configured input, logger and other scoped services.
 
-Standalone applications supply the trusted bus with
-`standalone.Options{InvocationMessageBus: bus}` when constructing the server.
-The host owns the bus lifecycle. Leaving the option nil preserves missing-service
-behavior; it does not create a broker connection. Ordinary application/component
-providers cannot override the protected `mbus` capability.
+Standalone applications can supply a trusted bus with
+`standalone.Options{InvocationMessageBus: bus}` or configure named AWS publish
+destinations in the root configuration or a `DependencyURL` document. The two
+sources are mutually exclusive. An absent bus preserves missing-service behavior.
+The host owns the bus lifecycle and protects the `mbus` capability from overrides.
+
+```yaml
+MessageBus:
+  records:
+    Region: us-east-1
+    QueueURL: https://sqs.us-east-1.amazonaws.com/123456789012/records
+  orders:
+    Region: us-east-1
+    QueueURL: https://sqs.us-east-1.amazonaws.com/123456789012/orders.fifo
+  exports:
+    Region: us-west-2
+    TopicARN: arn:aws:sns:us-west-2:123456789012:exports
+  local:
+    Region: us-east-1
+    TopicARN: arn:aws:sns:us-east-1:123456789012:test
+    Endpoint: http://127.0.0.1:4566
+    BodyEncoding: base64
+```
+
+Each key names a destination. Set exactly one `QueueURL` or `TopicARN` and its
+`Region`. Use `Endpoint` to override the AWS service endpoint for that destination.
+The SDK obtains credentials from the host. The server builds its lookup table at
+startup, sharing clients by service, region, and endpoint. Restart the host after
+changing destination configuration. Keep the selection of logical names in
+trusted handler code.
+
+A writer that always publishes to one queue can require the destination during
+binding, before mutation. For example, use a field with
+`bind:"kind=mbus,in=orders,required"` and type `handler.MessageBus`.
+Call `bus.Message("", payload, options...)` on that bound service to use the
+selected queue. Binding fails for an absent alias. The bound service rejects
+messages addressed to a different destination. The unqualified `kind=mbus`
+binding still resolves the full bus. Host implementations can opt into named
+binding by implementing `Destination(string) (mbus.Service, bool)`.
+
+Use `mbus.WithSubject` for SNS and `mbus.WithAttribute` for String, Number,
+or Binary attributes. Pass binary attributes as raw bytes. The SDK handles wire
+encoding. For FIFO, pass `mbus.WithAttribute("datly.messageGroupId", group)`
+and, when supplying a deduplication ID,
+`mbus.WithAttribute("datly.messageDeduplicationId", id)`. Datly consumes these
+two options as AWS transport fields. Omit the ID only with a destination
+configured for content-based deduplication.
+
+By default strings and UTF-8 bytes are plain message text. A valid
+`json.RawMessage` keeps its original JSON bytes and other typed values are
+marshaled as JSON. To transport arbitrary bytes, configure `BodyEncoding: base64`,
+pass a nonempty `[]byte`, and have the consumer decode standard base64 once.
+The returned message ID confirms broker acceptance. Worker completion requires
+separate confirmation.
 
 The root typed hook can implement the outcome finalizer:
 

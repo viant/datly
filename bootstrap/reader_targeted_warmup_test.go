@@ -83,8 +83,8 @@ func TestTargetedWarmupShadowedHostPolicyStillSuppliesStorage(t *testing.T) {
 }
 
 func TestTargetedAndHostWarmupsHaveEquivalentSchedulingAndIndexMetaWork(t *testing.T) {
-	zero := 0
-	policies := []*spec.CacheWarmupSettings{{Name: "by-id", IndexColumn: "id", IndexMeta: true, Limit: &zero}, {Name: "all", Limit: &zero}}
+	zero, four := 0, 4
+	policies := []*spec.CacheWarmupSettings{{Name: "by-id", IndexColumn: "id", IndexMeta: true, Limit: &zero, ResultFetchWorkers: &four}, {Name: "all", Limit: &zero}}
 	var snapshots [][]dexec.ReaderWarmupTarget
 	for _, inline := range []bool{false, true} {
 		bindings := &spec.ViewBindings{CacheWarmup: "profile"}
@@ -107,6 +107,8 @@ func TestTargetedAndHostWarmupsHaveEquivalentSchedulingAndIndexMetaWork(t *testi
 		targets := execution.(dexec.ReaderWarmupTargeter).WarmupTargets()
 		require.Len(t, targets, 3)
 		require.Len(t, targets[0].Work, 2)
+		require.Equal(t, 4, *targets[0].Work[0].Settings.ResultFetchWorkers)
+		require.Nil(t, targets[0].Work[1].Settings.ResultFetchWorkers)
 		for i := range targets {
 			expectedOrigin := "host"
 			if inline {
@@ -125,4 +127,14 @@ func TestTargetedAndHostWarmupsHaveEquivalentSchedulingAndIndexMetaWork(t *testi
 		require.JSONEq(t, string(before), string(after))
 	}
 	require.Equal(t, snapshots[0], snapshots[1])
+}
+
+func TestHostWarmupRequiresPositiveResultFetchWorkers(t *testing.T) {
+	for _, workers := range []int{0, -1} {
+		artifact := warmupMetadataArtifact(t, nil, nil, &spec.ViewBindings{CacheWarmup: "profile"})
+		_, err := artifact.ReaderCompilation().NewExecution(ReaderRuntimeConfig{SQL: &dsql.SQLComponent{}, CacheSettings: map[string]*spec.CacheSettings{
+			"profile": {Enabled: true, Location: t.TempDir(), TTL: "1m", Warmup: &spec.CacheWarmupSettings{IndexColumn: "id", ResultFetchWorkers: &workers}},
+		}})
+		require.ErrorContains(t, err, "ResultFetchWorkers must be positive")
+	}
 }

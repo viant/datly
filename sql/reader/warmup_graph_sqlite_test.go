@@ -46,7 +46,8 @@ func TestGraphWarmupSQLite(t *testing.T) {
 			}
 			component := &spec.Component{Key: spec.Key{Kind: spec.KindComponent, Name: "Records"}, RootView: &spec.View{Name: "records", Source: &spec.ViewSource{SQL: "SELECT id FROM records ORDER BY id"}}}
 			view := data.FromComponent(component)
-			view.Cache = &data.Cache{Warmup: &spec.CacheWarmupSettings{IndexMeta: tc.summary}}
+			workers := 4
+			view.Cache = &data.Cache{Warmup: &spec.CacheWarmupSettings{IndexMeta: tc.summary, ResultFetchWorkers: &workers}}
 			rowTypes := map[*data.View]reflect.Type{view: reflect.TypeOf(row{})}
 			if tc.summary {
 				meta := &data.View{Spec: spec.View{Name: "summary", Source: &spec.ViewSource{SQL: "SELECT COUNT(*) AS total FROM ($View.NonWindowSQL) parent"}}}
@@ -94,6 +95,11 @@ func TestGraphWarmupSQLite(t *testing.T) {
 			}
 			if len(targets) != 1 || len(targets[0].Work) != wantWork {
 				t.Fatalf("warmup targets=%+v, want one target with %d work items", targets, wantWork)
+			}
+			if tc.summary {
+				if got := targets[0].Work[1].Settings.ResultFetchWorkers; got == nil || *got != workers {
+					t.Fatalf("summary fallback lost worker setting: %v", got)
+				}
 			}
 			if count, err := execution.Warmup(ctx, dexec.ReaderWarmupInvocation{Input: &input{}}); err != nil || count != wantCount {
 				t.Fatalf("Warmup=%d,%v", count, err)

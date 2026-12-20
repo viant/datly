@@ -70,26 +70,25 @@ the same Go fields and types. Unchanged parts retain their original linked types
 Named policies can reuse the selected metadata and codec plans, while authorization
 is still resolved for each invocation.
 
-## Select MCP output without losing internal data
+## Select MCP fields and relations
 
-For ordinary readers, MCP `fields` selects the encoded response. Datly retains
-the complete internal read graph so lifecycle computations can still use fields
-that are hidden or unselected. For example, selecting only `id` and a computed
-`cpm` does not discard the values needed to calculate `cpm`. The selected response
-still follows the caller's Contract; requesting a role-hidden field does not
-make it visible.
+For ordinary readers, MCP `fields` narrows the SQL projection and the encoded
+response. Selecting `id` and `name` skips unrequested child collections.
+Selecting a relation retains the keys needed to attach its rows. Each selected
+child follows its own field selector. Omitting `fields` keeps the default graph.
+The caller's Contract and row authorization apply to every selection.
 
-The MCP producer carries this setting in trusted, target-scoped selector
-presentation metadata. Component boundaries clear inherited presentation. The
-original `NewSelectorPresentation` constructor remains unchanged; trusted native
-callers can use its immutable `WithFieldSelection` method. This adds no public
-request switch or backing-column list.
+When a request selects a computed output marked `sqlx:"-"`, Datly retains the
+inputs for that view's hooks. For example, a computed `cpm` can depend on a
+hidden fee relation. The response still contains only the selected public fields.
+Converted output roots also retain their underlying inputs. If a hook needs
+unselected data to populate a **stored** field, declare
+`selector_field_selection(view,'outputOnly')` in the DQL for that view.
 
-HTTP/REST keeps its authored selector policy. Trusted `Columns` retain their SQL
-projection behavior. Groupable views retain query-oriented `Fields`, since those
-fields can determine grouping and aggregate grain. Existing cache compatibility
-checks require the full internal projection rather than reusing a narrowed
-warmup result. Dynamic SQL remains owned by its normal evaluated builder.
+Selection is local to each invocation. SQL, relation loading and warmup cache
+matching use the same read mode. Component boundaries clear inherited presentation.
+HTTP keeps its authored selector policy, trusted `Columns` keep their SQL projection
+behavior, and groupable views retain their authored query grain.
 
 MCP `tools/call` returns JSON. The shared output plan also applies selected,
 permitted fields when its existing CSV/XLS/XLSX codecs are used; this does not add
@@ -854,3 +853,19 @@ native codecs and predicates through the report filter bridge. Scalar-union
 report filters (`enumAccept:"scalar"` on a scalar) remain a separate unsupported
 capability: this bridge must not be assumed to retain number/string identity or
 large-integer precision. Ordinary body enum binding is a different path.
+
+### Bounded child pages
+
+For SQLite and MySQL, a scalar relation with an explicit batch size greater than
+one, a fixed selector order over output columns and a positive selector default
+limit uses one ordered, limited SQL branch per key. A single statement combines
+up to 100 branches, subject to the configured batch size and bind budget. The
+same fixed order applies to the combined page. A page size above the declared
+default is capped before the page offset is calculated. Give the order a unique
+tie breaker to keep pages stable.
+
+For example, use `selector_default_order(items,'ITEM_ID ASC')`,
+`selector_default_limit(items,100)` and `batch_size(items,32)` with child
+page and limit selectors. This path requires a fixed projection and ordering.
+Read-all, grouped, locked, partitioned, composite and post-attachment windows
+retain their existing execution strategies.

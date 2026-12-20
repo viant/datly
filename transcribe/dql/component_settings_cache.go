@@ -98,6 +98,15 @@ func ParseCacheWarmupSettings(args []string) (*spec.CacheWarmupSettings, error) 
 				return nil, fmt.Errorf("warmup connector was empty")
 			}
 			ret.Connector = value
+		case "resultfetchworkers":
+			workers, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil || workers < 1 {
+				return nil, fmt.Errorf("invalid warmup ResultFetchWorkers %q: expected a positive integer", value)
+			}
+			if ret.ResultFetchWorkers != nil && *ret.ResultFetchWorkers != workers {
+				return nil, fmt.Errorf("conflicting warmup ResultFetchWorkers: %d != %d", *ret.ResultFetchWorkers, workers)
+			}
+			ret.ResultFetchWorkers = &workers
 		case "indexparameter", "index_param", "indexparam":
 			if value == "" {
 				return nil, fmt.Errorf("warmup index parameter was empty")
@@ -369,6 +378,13 @@ func mergeCacheWarmupSettings(current, incoming *spec.CacheWarmupSettings) (*spe
 		}
 		value := *incoming.Limit
 		merged.Limit = &value
+	}
+	if workers := incoming.ResultFetchWorkers; workers != nil {
+		if merged.ResultFetchWorkers != nil && *merged.ResultFetchWorkers != *workers {
+			return nil, fmt.Errorf("conflicting warmup ResultFetchWorkers: %d != %d", *merged.ResultFetchWorkers, *workers)
+		}
+		value := *workers
+		merged.ResultFetchWorkers = &value
 	}
 	if incoming.MaxCases != nil {
 		if merged.MaxCases != nil && *merged.MaxCases != *incoming.MaxCases {

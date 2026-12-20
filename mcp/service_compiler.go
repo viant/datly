@@ -267,7 +267,7 @@ func (c *serviceCompiler) publish(ctx context.Context, catalog *Catalog, policy 
 			if err != nil {
 				return nil, err
 			}
-			return exec.NewSelectorPresentation(target, func(rowType reflect.Type, path string) ([]exec.SelectorFieldName, error) {
+			presentation := exec.NewSelectorPresentation(target, func(rowType reflect.Type, path string) ([]exec.SelectorFieldName, error) {
 				fields, err := plan.SelectorFieldNames(rowType, path)
 				if err != nil {
 					return nil, err
@@ -277,7 +277,12 @@ func (c *serviceCompiler) publish(ctx context.Context, catalog *Catalog, policy 
 					result[i] = exec.SelectorFieldName{GoName: field.GoName, PublicName: field.PublicName, Index: append([]int(nil), field.Index...)}
 				}
 				return result, nil
-			}).WithFieldSelection(spec.FieldSelectionOutputOnly).WithOutputRoot(plan.SelectorOutputRoot()), nil
+			})
+			// A converted public root has no direct correspondence to SQL columns.
+			if root := plan.SelectorOutputRoot(); root != nil {
+				return presentation.WithFieldSelection(spec.FieldSelectionOutputOnly).WithOutputRoot(root), nil
+			}
+			return presentation.WithFieldSelection(spec.FieldSelectionQuery), nil
 		}, Output: func(target exec.ComponentTarget) invocation.OutputEncoder {
 			plan := selectPlan(target)
 			if plan == nil {

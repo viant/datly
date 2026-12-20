@@ -47,11 +47,13 @@ type Config struct {
 	// Caches supplies named reader services. CacheProviders accepts legacy dependency documents.
 	Caches         map[string]*spec.CacheSettings
 	CacheProviders []*CacheProvider
-	JWTValidator   *verifier.Config
-	JwtSigner      *signer.Config
-	Cognito        *cognito.Config
-	Firebase       *firebase.Config
-	JWTClaims      *auth.ClaimPolicy
+	// MessageBus maps trusted logical names to AWS publish destinations.
+	MessageBus   map[string]MessageBusDestination
+	JWTValidator *verifier.Config
+	JwtSigner    *signer.Config
+	Cognito      *cognito.Config
+	Firebase     *firebase.Config
+	JWTClaims    *auth.ClaimPolicy
 	// JWTRetainFailedCredential allows trusted legacy error finalizers to access
 	// failed credentials privately. The safe default does not retain them.
 	JWTRetainFailedCredential bool
@@ -167,6 +169,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateCaches(); err != nil {
+		return err
+	}
+	if err := c.validateMessageBus(); err != nil {
 		return err
 	}
 	if c.MCP != nil {

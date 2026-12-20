@@ -24,7 +24,7 @@ func TestTargetedWarmupGeneratedDiscoveryAndRegeneration(t *testing.T) {
 #setting($_ = $cache_warmup_cases('recent','Period=lifetime','ExcludeDefault=Period'))
 #define($_ = $Period<string>(query/period))
 #define($_ = $Data<?>(output/view))
-SELECT r.*,c.*,use_cache(c,'children'),cache_warmup(c,'parent_id','CaseRefs=recent','Limit=0')
+SELECT r.*,c.*,use_cache(c,'children'),cache_warmup(c,'parent_id','CaseRefs=recent','Limit=0','ResultFetchWorkers=4')
 FROM records r LEFT JOIN children c ON c.parent_id=r.id`
 	discovery := &Discovery{BaseDir: root, Include: []string{module + "/source"}, SourceFile: "Records.dql", Connector: "main", ColumnRefiner: column.New(column.Connections{"main": db.DB})}
 	generate := func() {
@@ -60,7 +60,7 @@ FROM records r LEFT JOIN children c ON c.parent_id=r.id`
 	reload(true, true)
 	generate()
 	reload(true, true)
-	text = strings.Replace(text, ",cache_warmup(c,'parent_id','CaseRefs=recent','Limit=0')", "", 1)
+	text = strings.Replace(text, ",cache_warmup(c,'parent_id','CaseRefs=recent','Limit=0','ResultFetchWorkers=4')", "", 1)
 	generate()
 	reload(true, false)
 }
@@ -96,7 +96,7 @@ func TestGeneratedTargetedWarmups(t *testing.T){
  want:=0;if os.Getenv("EXPECT_ROOT")=="1"{want++};if os.Getenv("EXPECT_CHILD")=="1"{want++};require.Len(t,targets,want)
  for _,target:=range targets{require.Equal(t,"inline",target.Origin);require.Empty(t,target.PolicyRef);require.NotNil(t,target.Settings.Limit);require.Zero(t,*target.Settings.Limit);require.Nil(t,target.Settings.MaxCases)}
  if os.Getenv("EXPECT_CHILD")=="1" {
- child:=targets[len(targets)-1];require.Equal(t,"c",child.View);require.Equal(t,"children",child.CacheName)
+ child:=targets[len(targets)-1];require.Equal(t,"c",child.View);require.Equal(t,"children",child.CacheName);require.Equal(t,4,*child.Settings.ResultFetchWorkers)
  require.Equal(t,[]string{"lifetime"},child.Settings.Cases[0].Set[0].Values);require.True(t,child.Settings.Cases[0].Set[0].ExcludeDefault)
  }
 }

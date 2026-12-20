@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"github.com/viant/datly/constant"
 	docs "github.com/viant/datly/documentation"
 	"github.com/viant/datly/internal/inputvisibility"
 	"github.com/viant/datly/spec"
@@ -11,10 +12,24 @@ import (
 // WithDocumentation clones metadata only. The canonical immutable Bindly plans
 // and value projection remain the same, without invoking or rewriting binding.
 func (c *InputContract) WithDocumentation(snapshot *docs.Snapshot) *InputContract {
+	return c.WithMetadata(snapshot, c.Constants())
+}
+
+// Constants returns the immutable instance and component defaults prepared at bootstrap.
+func (c *InputContract) Constants() *constant.Values {
+	if c == nil {
+		return nil
+	}
+	return c.constants
+}
+
+// WithMetadata binds the compiled values and documentation to the same input generation.
+func (c *InputContract) WithMetadata(snapshot *docs.Snapshot, values *constant.Values) *InputContract {
 	if c == nil {
 		return nil
 	}
 	copy := *c
+	copy.constants = values
 	copy.routes = make(map[string]*RouteInputContract, len(c.routes))
 	for key, route := range c.routes {
 		item := *route

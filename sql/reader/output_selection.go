@@ -17,7 +17,7 @@ import (
 // outputSelection traverses graph edges, not row values. Shared target views
 // therefore get a mask at each holder path without collecting per-row evidence.
 type outputSelection struct {
-	fieldSelection spec.FieldSelectionMode
+	fieldSelection fieldSelectionModes
 	selectors      invocationSelectors
 	responseFields map[*data.View]*dsql.ResponseFieldSelection
 	contractFields map[*data.View]map[string][]int
@@ -112,7 +112,7 @@ func (s *outputSelection) view(plan *ViewPlan, path []string) error {
 					if sourceOnly {
 						continue
 					}
-				} else if source := plan.View.Spec.Source; source != nil && effectiveFieldSelection(plan.View, s.fieldSelection) != spec.FieldSelectionOutputOnly {
+				} else if source := plan.View.Spec.Source; source != nil && effectiveFieldSelection(plan.View, s.fieldSelection.forView(plan.View)) != spec.FieldSelectionOutputOnly {
 					sourceOnly, err := (dsql.SelectorProjection{SQL: source.SQL, View: plan.View}).SourceOnlySelection(name)
 					if err != nil {
 						return err

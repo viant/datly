@@ -125,6 +125,10 @@ func (r *relationRead) batches(placeholders []interface{}, composite [][]interfa
 		count = len(composite)
 	}
 	batchSize := r.plan.View.Spec.BatchSize
+	// Bound compound statement size even if the normal key batch is larger.
+	if batchSize > 100 && len(composite) == 0 && r.boundedPages() {
+		batchSize = 100
+	}
 	if batchSize <= 0 || count <= batchSize {
 		return []relationBatch{{placeholders: placeholders, composite: composite}}
 	}
@@ -161,7 +165,7 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 		rsql.WithBuilderView(view), rsql.WithBuilderSelectorPresentation(r.session.selectorPresentation[view]),
 		rsql.WithBuilderCriteriaCompiler(r.plan.Criteria),
 		rsql.WithBuilderSelector(querySelector),
-		rsql.WithBuilderProjection(relationProjection(view, selector, r.child.Relation(), r.session.fieldSelection)),
+		rsql.WithBuilderProjection(relationProjection(view, selector, r.child.Relation(), r.session.fieldSelection.forView(view))),
 		rsql.WithBuilderResponseFields(r.session.responseFields[view]),
 		rsql.WithBuilderInput(r.input.Elem()),
 		rsql.WithBuilderParameterResolver(r.session.Parameters),
@@ -173,9 +177,19 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	}
 	// Composite selection and pagination share one tuple matcher for SQL,
 	// lazy replay and scalar warmed groups, including a single parent.
-	if deferWindow || r.readAll || r.parentCount > 1 || len(composite) > 0 {
+	// A nonpartitioned scalar query for one key has one parent window, even
+	// when it is the last batch (or a budget split) of a larger relation.
+	parentCount := r.parentCount
+	if r.plan.Partitioner == nil {
+		parentCount = len(placeholders)
+	}
+	sqlWindow := !r.readAll && len(composite) == 0 && parentCount <= 1
+	boundedBatch := !deferWindow && !lockRows && len(composite) == 0 && len(placeholders) > 1 && r.boundedPages()
+	sqlWindow = sqlWindow || boundedBatch
+	if deferWindow || !sqlWindow {
 		options = append(options, rsql.WithBuilderExcludePagination(true))
 	}
+	branchOptions := options[:len(options):len(options)]
 	if len(composite) > 0 {
 		options = append(options, rsql.WithBuilderCompositeArgs(columns, composite))
 	} else {
@@ -184,7 +198,12 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	if r.plan.Partitioner != nil {
 		return (partitionRead{service: r.service, session: r.session, plan: r.plan, db: r.connection.DB, options: options, collector: r.child, parentCount: r.parentCount, read: r.read}).run(r.ctx)
 	}
-	query, err := rsql.NewBuilder().Build(r.ctx, options...)
+	var query *cache.ParmetrizedQuery
+	if boundedBatch {
+		query, err = r.boundedRelationQuery(placeholders, branchOptions)
+	} else {
+		query, err = rsql.NewBuilder().Build(r.ctx, options...)
+	}
 	if err != nil {
 		return err
 	}
@@ -207,7 +226,9 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 	if err := r.applyWarmupMatcher(r.ctx, query, matcher, columns, querySelector); err != nil {
 		return fmt.Errorf("build relation warmup matcher for %s: %w", view.Spec.Name, err)
 	}
-	if deferWindow || !r.readAll && r.parentCount <= 1 && len(composite) == 0 {
+	// A canonical warmup has an unpaged population to slice independently
+	// of the bounded SQL. Exact-query replay already contains its page.
+	if deferWindow || (sqlWindow && matcher.IdentitySQL == "") {
 		matcher.Offset = 0
 		matcher.Limit = 0
 	}
@@ -221,6 +242,72 @@ func (r *relationRead) readBatch(placeholders []interface{}, composite [][]inter
 		parent = p.Id
 	}
 	return scan.query(r.ctx, rowQuery{collector: r.child, db: r.connection.DB, tx: r.connection.Tx, query: query, visit: visitor.Visit, read: r.read, id: r.child.Id, parent: parent})
+}
+
+// A bounded scalar relation can apply its own page per key in one SQL call.
+// Leave read-all, partition, grouped and post-attachment semantics untouched.
+func (r *relationRead) boundedPages() bool {
+	view := r.plan.View
+	policy := view.Spec.Selector
+	return !r.readAll && r.plan.Partitioner == nil && view.Spec.BatchSize > 1 &&
+		policy != nil && policy.DefaultLimit > 0 && !policy.NoLimit && !view.IsGroupable() &&
+		policy.DefaultOrder != "" && !policy.AllowOrderBy && !policy.AllowFields &&
+		r.connection.Dialect != nil && physicalIdentityDialect(r.connection.Dialect.Name) != ""
+}
+
+// boundedRelationQuery retains the native singleton builder for projection,
+// ordering, binding and page calculation. UNION ALL preserves every parent's
+// rows without applying a shared LIMIT to the entire batch.
+func (r *relationRead) boundedRelationQuery(keys []any, options []rsql.BuilderOption) (*cache.ParmetrizedQuery, error) {
+	builder := rsql.NewBuilder()
+	build := func(key any) (*cache.ParmetrizedQuery, error) {
+		return builder.Build(r.ctx, append(options, rsql.WithBuilderPositionalArgs([]any{key}))...)
+	}
+	// A static query has one reusable SQL shape. Locate its key by binding
+	// identity so equal-valued criteria and authorization arguments stay intact.
+	slot := new(int)
+	var fixed *cache.ParmetrizedQuery
+	if r.plan.Template == nil {
+		var err error
+		fixed, err = build(slot)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var text strings.Builder
+	result := &cache.ParmetrizedQuery{In: keys}
+	for i, key := range keys {
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
+		part := fixed
+		if part == nil {
+			var err error
+			part, err = build(key)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if i == 0 {
+			result.By = part.By
+			text.Grow(len(keys) * (len(part.SQL) + 48))
+		} else {
+			text.WriteString(" UNION ALL ")
+		}
+		text.WriteString("SELECT * FROM (")
+		text.WriteString(part.SQL)
+		text.WriteString(") AS relation_page")
+		for _, arg := range part.Args {
+			if arg == slot {
+				arg = key
+			}
+			result.Args = append(result.Args, arg)
+		}
+	}
+	// UNION ALL does not preserve branch order. Apply the same fixed,
+	// authored output order to the bounded result before attaching rows.
+	result.SQL = dsql.PrepareExecutableSQL(text.String(), &spec.ViewControls{OrderBy: r.plan.View.Spec.Selector.DefaultOrder})
+	return result, nil
 }
 
 func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *cache.ParmetrizedQuery, columns []string, requestedSelector *xstate.Selector) error {
@@ -242,7 +329,7 @@ func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *c
 	if settings == nil {
 		return nil
 	}
-	projection := relationProjection(view, requestedSelector, r.child.Relation(), r.session.fieldSelection)
+	projection := relationProjection(view, requestedSelector, r.child.Relation(), r.session.fieldSelection.forView(view))
 	selector := canonicalWarmupSelector(requestedSelector, settings.FieldNames)
 	identity, err := rsql.NewBuilder().CacheSQL(ctx,
 		rsql.WithBuilderComponent(r.session.Component), rsql.WithBuilderView(view), rsql.WithBuilderSelectorPresentation(r.session.selectorPresentation[view]), rsql.WithBuilderCriteriaCompiler(r.plan.Criteria),

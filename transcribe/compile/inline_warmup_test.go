@@ -10,7 +10,7 @@ import (
 func TestTargetedInlineWarmupUsesComponentOptionsAndMerge(t *testing.T) {
 	root, err := NewReader().Compile(ReadInput{View: &spec.View{Name: "Orders", Source: &spec.ViewSource{}}, SQL: `SELECT o.*, i.*, p.*,
  use_cache(o,'shared'), cache_warmup(o,'startup'), cache_warmup(o,'','Limit=0'),
- cache_warmup(i,'order_id','IndexParameter=OrderId','Connector=prewarm','FieldNames=id,order_id','IndexMeta=true','Priority=2','Limit=0','Period=today','ExcludeDefault=Period'),
+ cache_warmup(i,'order_id','IndexParameter=OrderId','Connector=prewarm','FieldNames=id,order_id','IndexMeta=true','Priority=2','ResultFetchWorkers=4','Limit=0','Period=today','ExcludeDefault=Period'),
  cache_warmup(i,'order_id','IndexParameter=OrderId','IndexMeta=true','Period=yesterday'),
  cache_warmup(i,'id','Name=by-id','MaxCases=2','CaseRefs=recent'),
  cache_warmup(p,'id','Limit=0')
@@ -26,6 +26,9 @@ func TestTargetedInlineWarmupUsesComponentOptionsAndMerge(t *testing.T) {
 	require.Len(t, child.Source.Bindings.InlineWarmups, 2)
 	policy := child.Source.Bindings.InlineWarmups[0]
 	require.Equal(t, "prewarm", policy.Connector)
+	require.Equal(t, 4, *policy.ResultFetchWorkers)
+	require.Nil(t, child.Source.Bindings.InlineWarmups[1].ResultFetchWorkers)
+	require.Len(t, policy.Cases[0].Set, 1)
 	require.True(t, policy.IndexMeta)
 	require.Equal(t, 2, policy.Priority)
 	require.Equal(t, []string{"id", "order_id"}, policy.FieldNames)
@@ -40,6 +43,8 @@ func TestTargetedInlineWarmupUsesComponentOptionsAndMerge(t *testing.T) {
 	require.Len(t, child.Relations[0].View.Source.Bindings.InlineWarmups, 1)
 	clone := root.Clone()
 	clone.Relations[0].View.Source.Bindings.InlineWarmups[0].Cases[0].Set[0].Values[0] = "mutated"
+	*clone.Relations[0].View.Source.Bindings.InlineWarmups[0].ResultFetchWorkers = 9
+	require.Equal(t, 4, *policy.ResultFetchWorkers)
 	*clone.Source.Bindings.InlineWarmups[0].Limit = 7
 	require.Equal(t, "today", policy.Cases[0].Set[0].Values[0])
 	require.Zero(t, *root.Source.Bindings.InlineWarmups[0].Limit)

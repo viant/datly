@@ -34,6 +34,17 @@ func (c *Config) ResolveConstants() (*Config, error) {
 	if c.Const == nil {
 		return &result, nil
 	}
+	result.MessageBus = make(map[string]MessageBusDestination, len(c.MessageBus))
+	for name, destination := range c.MessageBus {
+		for _, value := range []*string{&destination.QueueURL, &destination.TopicARN, &destination.Region, &destination.Endpoint} {
+			resolved, resolveErr := c.Const.Path(*value)
+			if resolveErr != nil {
+				return nil, fmt.Errorf("configured MessageBus %q: %w", name, resolveErr)
+			}
+			*value = resolved
+		}
+		result.MessageBus[name] = destination
+	}
 	paths := []*string{&result.BaseDir, &result.ContentURL, &result.RouteURL, &result.PluginsURL, &result.DependencyURL, &result.JobURL, &result.FailedJobURL}
 	for _, name := range cacheNames(result.Caches) {
 		paths = append(paths, &result.Caches[name].Provider)

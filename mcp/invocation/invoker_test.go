@@ -22,6 +22,7 @@ import (
 	"github.com/viant/jsonrpc"
 	"github.com/viant/mcp-protocol/authorization"
 	"github.com/viant/mcp-protocol/schema"
+	"github.com/viant/mcp/client/catalog"
 	xexec "github.com/viant/xdatly/exec"
 	xmcp "github.com/viant/xdatly/handler/mcp"
 	"github.com/viant/xdatly/response"
@@ -215,6 +216,11 @@ func TestInvokerAuthorizationErrorsRemainDistinct(t *testing.T) {
 		{"denied", authz.ErrDenied, jsonrpc.InvalidRequest},
 		{"identity denied", authz.ErrIdentityDenied, jsonrpc.InvalidRequest},
 		{"joined denials", errors.Join(authz.ErrDenied, fmt.Errorf("verified identity: %w", authz.ErrIdentityDenied)), jsonrpc.InvalidRequest},
+		{"resource revision denied", catalog.ErrResourceDenied, -32003},
+		{"joined resource and caller denials", errors.Join(catalog.ErrResourceDenied, authz.ErrDenied), -32003},
+		{"resource denial with cancellation", errors.Join(catalog.ErrResourceDenied, context.Canceled), jsonrpc.InternalError},
+		{"resource denial with unavailable dependency", errors.Join(catalog.ErrResourceDenied, authz.ErrUnavailable), jsonrpc.InternalError},
+		{"resource denial with unknown error", errors.Join(catalog.ErrResourceDenied, errors.New("PRIVATE unexpected dependency")), jsonrpc.InternalError},
 		{"canceled", context.Canceled, jsonrpc.InternalError},
 		{"deadline", context.DeadlineExceeded, jsonrpc.InternalError},
 		{"unavailable", authz.ErrUnavailable, jsonrpc.InternalError},

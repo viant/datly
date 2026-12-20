@@ -179,17 +179,18 @@ type CacheSettings struct {
 }
 
 type CacheWarmupSettings struct {
-	Name           string             `json:"name,omitempty"`
-	Priority       int                `json:"priority,omitempty"`
-	Limit          *int               `json:"limit,omitempty"`
-	MaxCases       *int               `json:"maxCases,omitempty"`
-	FieldNames     []string           `json:"fieldNames,omitempty"`
-	IndexColumn    string             `json:"indexColumn,omitempty"`
-	IndexParameter string             `json:"indexParameter,omitempty"`
-	IndexMeta      bool               `json:"indexMeta,omitempty"`
-	Connector      string             `json:"connector,omitempty"`
-	CaseRefs       []string           `json:"caseRefs,omitempty"`
-	Cases          []*CacheWarmupCase `json:"cases,omitempty"`
+	Name               string             `json:"name,omitempty"`
+	Priority           int                `json:"priority,omitempty"`
+	Limit              *int               `json:"limit,omitempty"`
+	ResultFetchWorkers *int               `json:"resultFetchWorkers,omitempty"`
+	MaxCases           *int               `json:"maxCases,omitempty"`
+	FieldNames         []string           `json:"fieldNames,omitempty"`
+	IndexColumn        string             `json:"indexColumn,omitempty"`
+	IndexParameter     string             `json:"indexParameter,omitempty"`
+	IndexMeta          bool               `json:"indexMeta,omitempty"`
+	Connector          string             `json:"connector,omitempty"`
+	CaseRefs           []string           `json:"caseRefs,omitempty"`
+	Cases              []*CacheWarmupCase `json:"cases,omitempty"`
 }
 
 type CacheWarmupCase struct {

@@ -252,7 +252,7 @@ func (c *artifactCompiler) compile() (*Artifact, error) {
 	}
 	return &Artifact{instanceConst: input.Const, Documentation: docs,
 		contractState: ContractStatePlans(factory, effective.Resources(input.Resources), c.lookupType),
-		Component:     component, Input: compiledInput.Input.WithDocumentation(docs),
+		Component:     component, Input: compiledInput.Input.WithMetadata(docs, effective),
 		Output: outputContract,
 		Reader: readerPlan, ViewDependencies: viewDependencies,
 		Handler: input.Handler, inputType: input.InputType, outputType: input.OutputType,

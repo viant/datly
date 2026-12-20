@@ -236,13 +236,13 @@ func TestParseComponentSource_WithBoundedCacheWarmup(t *testing.T) {
 	component, err := parseComponentSource("example.com/cache", "records", `#package('example.com/cache')
 #setting($_ = $route('/records','GET'))
 #setting($_ = $cache('records','5m').WithLocation('/tmp/records'))
-#setting($_ = $cache_warmup('tenant_id','IndexParameter=TenantID','MaxCases=30','Limit=100','FieldNames=id,name','Period=today,yesterday'))
+#setting($_ = $cache_warmup('tenant_id','IndexParameter=TenantID','MaxCases=30','ResultFetchWorkers=4','Limit=100','FieldNames=id,name','Period=today,yesterday'))
 SELECT 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	warmup := component.Settings.Cache.Warmup
-	if warmup == nil || warmup.MaxCases == nil || *warmup.MaxCases != 30 || warmup.Limit == nil || *warmup.Limit != 100 || !reflect.DeepEqual(warmup.FieldNames, []string{"id", "name"}) || len(warmup.Cases) != 1 {
+	if warmup == nil || warmup.ResultFetchWorkers == nil || *warmup.ResultFetchWorkers != 4 || warmup.MaxCases == nil || *warmup.MaxCases != 30 || warmup.Limit == nil || *warmup.Limit != 100 || !reflect.DeepEqual(warmup.FieldNames, []string{"id", "name"}) || len(warmup.Cases) != 1 || len(warmup.Cases[0].Set) != 1 {
 		t.Fatalf("warmup=%+v", warmup)
 	}
 }
@@ -1294,5 +1294,40 @@ func TestPrepareSourceRejectsImplicitParameterWithViewOptionsAtOptionSpan(t *tes
 	expectedOffset := strings.Index(source, ".Connector")
 	if diagnostic.Offset != expectedOffset || !strings.Contains(diagnostic.Message, "cannot use view options for inferred param declaration") {
 		t.Fatalf("diagnostic = %+v, expected offset %d", diagnostic, expectedOffset)
+	}
+}
+
+func TestWarmupResultFetchWorkersDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		first, second string
+		valid         bool
+	}{
+		{"", "4", true}, {"4", "", true}, {"4", "4", true}, {"4", "2", false}, {"0", "", false}, {"-1", "", false}, {"1.5", "", false}, {"9", "", true},
+	} {
+		option := func(s string) string {
+			if s == "" {
+				return ""
+			}
+			return ",'ResultFetchWorkers=" + s + "'"
+		}
+		source := "#package('example.com/cache')\n#setting($_ = $route('/records','GET'))\n#setting($_ = $cache('records'))\n#setting($_ = $cache_warmup('id'" + option(tc.first) + "))\n#setting($_ = $cache_warmup('id'" + option(tc.second) + "))\nSELECT 1"
+		c, err := parseComponentSource("example.com/cache", "records", source)
+		if !tc.valid {
+			if err == nil {
+				t.Fatalf("accepted %q and %q", tc.first, tc.second)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := c.Settings.Cache.Warmup
+		want := tc.first
+		if want == "" {
+			want = tc.second
+		}
+		if w.ResultFetchWorkers == nil || strconv.Itoa(*w.ResultFetchWorkers) != want || len(w.Cases) != 0 {
+			t.Fatalf("unexpected policy: %+v", w)
+		}
 	}
 }

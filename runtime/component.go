@@ -651,9 +651,13 @@ func (r *Runtime) invokeComponent(ctx context.Context, request dexec.ComponentRe
 	if err != nil {
 		return nil, err
 	}
-	values, err := (*constant.Values)(nil).For(registered.Component)
-	if err != nil {
-		return nil, err
+	values := registered.Input.Constants()
+	if values == nil {
+		// Direct registrations may supply only the authored component.
+		values, err = values.For(registered.Component)
+		if err != nil {
+			return nil, err
+		}
 	}
 	ctx = constant.WithContext(ctx, values)
 	execution := handlerengine.Request{

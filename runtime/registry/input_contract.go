@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/viant/bindly"
+	"github.com/viant/datly/constant"
 	docs "github.com/viant/datly/documentation"
 	"github.com/viant/datly/internal/selectorcompanion"
 	"github.com/viant/datly/internal/typeidentity"
@@ -69,6 +70,7 @@ type RouteInputContract struct {
 // InputContract owns the canonical component input type and its route-effective
 // plans. It contains no provider or invocation state.
 type InputContract struct {
+	constants          *constant.Values
 	initializerPath    []int
 	invokerInitializer bool
 	typeOf             reflect.Type

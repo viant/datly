@@ -16,6 +16,10 @@ func (s *CacheWarmupSettings) Clone() *CacheWarmupSettings {
 		value := *s.Limit
 		cloned.Limit = &value
 	}
+	if s.ResultFetchWorkers != nil {
+		value := *s.ResultFetchWorkers
+		cloned.ResultFetchWorkers = &value
+	}
 	if s.MaxCases != nil {
 		value := *s.MaxCases
 		cloned.MaxCases = &value
@@ -159,6 +163,9 @@ func EffectiveCacheWarmups(warmup *CacheWarmupSettings, warmups []*CacheWarmupSe
 	seenNames := make(map[string]bool, len(ordered))
 	seenIndexes := make(map[string]bool, len(ordered))
 	for _, item := range ordered {
+		if item.ResultFetchWorkers != nil && *item.ResultFetchWorkers < 1 {
+			return nil, fmt.Errorf("warmup ResultFetchWorkers must be positive")
+		}
 		expanded, err := expandWarmupCaseRefs(item, shared)
 		if err != nil {
 			return nil, err
