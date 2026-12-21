@@ -8,7 +8,7 @@ repository suite against published dependencies. Release verification uses the
 published xdatly SDK and native versions pinned in `go.mod`.
 Subsequent explicit lifecycle naming, output naming and documentation
 corrections are integrated; their final regression checks are described below.
-No Datly `v1.0.0` tag or completed release is claimed.
+See [published releases](https://github.com/viant/datly/releases) for tagged versions and the [release policy](../RELEASING.md) for branch names.
 
 | Surface | Integrated behavior / acceptance boundary |
 | --- | --- |

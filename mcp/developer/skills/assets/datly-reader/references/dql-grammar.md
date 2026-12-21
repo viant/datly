@@ -162,7 +162,7 @@ matched case-insensitively; use the spelling below. Quote textual values.
 | `route_name` | exactly 3 | declared path, method, observability name; does not rename the MCP tool |
 | `mcp_folder`, `mcp_skill_folder` | exactly 3 | namespace, root, URI prefix; no tail; skill variant selects `Skills: ["."]` |
 | `report`, `cube` | 0+ | first eight: linked input type, dimensions, measures, filters, orderBy, limit, offset, MCP-tool boolean; later arguments ignored |
-| `cubeCompose` | 1..7 | enabled boolean; optional MCP-tool boolean, positive max-cubes integer, positive max-limit integer, positive timeout-ms integer, quoted Go scalar-values type, projection-relations boolean, in order |
+| `cubeCompose` | 1..12 | enabled boolean; optional MCP-tool boolean, positive max-cubes integer, positive max-limit integer, positive timeout-ms integer, quoted Go scalar-values type, projection-relations boolean, then optional MCP name, description, description resource path, case format, strict arguments, in order |
 | `cache` | 1+ | enabled boolean or name, optional TTL; later positional arguments ignored; fluent options below |
 | `cache_warmup` | 1+ | index column, then name=value options; repeated same-index calls merge cases with conflict checks; a different index appends an ordered plural warmup |
 | `cache_warmup_cases` | 2+ | shared case set: name, then name=value parameters; referenced by warmup `CaseRefs` |
@@ -385,7 +385,7 @@ Write the canonical option names shown here. Do not infer input, field, column o
 | WithDescription(text), Description(text) | 1 | generated HTTP/MCP parameter description |
 | WithExample(value), Example(value) | 1 | illustrative documentation/test value; not a runtime default |
 | Cacheable(bool) | 1 | input cache policy |
-| QuerySelector(view[, property]) | 1–2 | selector binding; optional property overrides declaration-name inference |
+| QuerySelector(view[, property[, 'mcp']]) | 1–3 | selector binding; optional property overrides declaration-name inference. The `mcp` transport applies only to optional default-free child reader selectors. HTTP documentation and binding omit these inputs. |
 | WithPredicate(...), Predicate(...) | 1+ | optional leading group number, name, args; repeatable |
 | ApplyWhenAbsentPredicate(...) | 1+ | predicate active when absent |
 | WithAuthPredicate(...) | 1+ | same arguments as WithPredicate; marks this occurrence auth=true |
@@ -438,6 +438,16 @@ Offset/Limit/Page signed integer types (pointers are unwrapped). One property
 cannot be bound twice to the same prepared view. Order aliases are explicit `allowed_order_by_columns` entries, not
 inferred SQL or wire-name conversions. Pagination, field selection and criteria
 are validated by the reader/compiler and SQL builder after declaration parsing.
+
+Use `$View.WhenSortedBy("column", "id ASC", false)` in an SQL template to conditionally
+compute a sort-only projection. Keep the same SELECT names in the same order
+in every branch. The existing selector validates the requested sort. The
+authored tie-breaker is appended after the requested terms when that output
+field is absent. An explicit sort on the tie-breaker keeps its direction. The parent query behind a derived
+summary evaluates the fallback branch and omits the matching sort, so the
+summary can count the filtered rows without evaluating the sort expression.
+Use `true` for the third argument to enable the expression only for a request
+with a native MCP invocation context.
 
 ### Predicate metadata and group references
 
@@ -532,6 +542,8 @@ the entire projection.
 | ordering/limit | order_by(alias,'expression'), set_limit(alias,integer) |
 | null/grouping | allow_nulls(alias), groupable(alias), grouping_enabled(alias) |
 | order allowlist | allowed_order_by_columns(alias,'column,alias:column,...') |
+| order tie-breaker | selector_order_tie_breaker(alias,'whenOutput:tieBreakerOutput') |
+| relation output window | selector_window_after_relation(alias,true); opt-in MCP order and pagination on unbounded to-many child views after relation hooks |
 | cardinality | cardinality(alias,'One'|'Many') |
 | self relation | self_ref(alias,'Holder','ChildKey','ParentKey') |
 | row type/file | type(alias,'GoType'[, 'GoHolder']), dest(alias,'file.go'); the holder override applies only to a related view |
@@ -1343,7 +1355,7 @@ do not remove entity validation tags merely to make PATCH discovery sparse.
 
 ### Per-tool strict arguments
 
-MCP remains lenient by default. The optional final boolean overrides the host’s
+MCP remains lenient by default. The optional fifth argument overrides the host’s
 existing `StrictArguments` setting for one exposure; omitting it inherits that
 setting. `true` rejects undeclared top-level MCP argument names before invocation,
 and `false` explicitly selects lenient handling. This uses the existing argument
@@ -1358,6 +1370,16 @@ The compiled exposure stores this as nullable `strictArguments`. Tools with no
 override retain their previous behavior, including when the host selects strict
 mode globally. Use strict opt-in for workflows that must reject misspelled
 side-effect controls such as `dryRun` instead of ignoring them.
+
+The optional sixth boolean enables rejection of submitted body fields removed by
+the caller’s effective MCP input contract, including retired spellings and aliases
+in nested batch rows. The default continues to drop such fields. Opt-in leaves
+ordinary unknown fields under `strictArguments` and preserves static internal
+field filtering and HTTP behavior.
+
+```sql
+#setting($_ = $mcp('save_records', 'Save records', '', 'lc', true, true))
+```
 
 ### Fluent authorization predicates
 
@@ -1378,3 +1400,18 @@ the same input are not marked. Existing explicit `predicate:"...,auth=true"` tag
 remain supported. This marker identifies authorization; it does not grant access
 or verify an arbitrary handler. Keep ordinary filters combined with authorization
 through `predicate.Builder` using the intended AND grouping.
+
+### Independent composition MCP exposure
+
+`cubeCompose` accepts the ordinary MCP name, description, description path,
+case format and strict arguments after its seven existing arguments. With this
+extended form only, an empty values-type placeholder means no scalar values:
+
+```sql
+#setting($_ = $cubeCompose(true,true,8,100,30000,'',false,
+  'compose_records','Compose selected record cubes','','lc',false))
+```
+
+This sets `CubeComposeSettings.MCP`; absent metadata preserves legacy naming,
+and `MCPTool=false` wins over the override. The optional exposure must be a tool
+with a nonblank name. Source and ordinary cube exposure remain independent.

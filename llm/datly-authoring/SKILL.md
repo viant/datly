@@ -44,9 +44,10 @@ bash scripts/discover.sh [datly-repository] [git-ref]
 ```
 
 The script selects only a Datly 1.0 tree containing `spec`, `bootstrap`,
-`transcribe`, `application`, and the three canonical `llm` skills. If the current
-checkout is not v1, it prefers `origin/v1` without checking it out or changing a
-dirty worktree.
+`transcribe`, `application`, and the three canonical `llm` skills. It accepts a
+complete `main` or former `v1` worktree. From other branches it checks
+`origin/main`, `main`, `origin/v1`, then `v1` without changing the checkout.
+Pass an explicit ref to inspect a consumer’s pinned revision.
 
 Read the selected `SKILL.md` completely before acting:
 

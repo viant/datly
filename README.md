@@ -3,9 +3,14 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/viant/datly.svg)](https://pkg.go.dev/github.com/viant/datly)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Go 1.25.8](https://img.shields.io/badge/Go-1.25.8-00ADD8.svg)](go.mod)
-[![Version: v1 branch](https://img.shields.io/badge/Version-v1_branch_(prerelease)-orange.svg)](RELEASING.md)
+[![Platform v1](https://img.shields.io/badge/Platform-v1-blue.svg)](RELEASING.md)
 
 **High-performance data APIs, graphs and workflows.**
+
+Datly platform v1 is developed on [`main`](https://github.com/viant/datly/tree/main).
+For legacy v0, see [`master`](https://github.com/viant/datly/tree/master) or pin
+[`v0.40.0`](https://github.com/viant/datly/releases/tag/v0.40.0).
+See the [migration guide](doc/legacy-to-v1-migration.md) and [release policy](RELEASING.md).
 
 **Keep database schemas, generated code and API contracts aligned.** Datly's
 schema-aware transcription turns DQL and database metadata into typed Go shapes,

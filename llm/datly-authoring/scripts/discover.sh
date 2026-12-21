@@ -42,25 +42,31 @@ tree_has_v1() {
 }
 
 ref="$requested_ref"
-if [[ -z "$ref" ]]; then
+if [[ -z "$ref" || "$ref" == WORKTREE ]]; then
   branch="$(git -C "$repo" branch --show-current 2>/dev/null || true)"
-  if [[ "$branch" == "v1" ]] && tree_has_v1 WORKTREE; then
-    ref=WORKTREE
-  elif tree_has_v1 origin/v1; then
-    ref=origin/v1
-  elif tree_has_v1 v1; then
-    ref=v1
-  else
-    echo "No canonical Datly 1.0 tree found in worktree, origin/v1, or v1" >&2
+  if [[ "$branch" == main || "$branch" == v1 ]]; then
+    if tree_has_v1 WORKTREE; then
+      ref=WORKTREE
+    elif [[ "$ref" == WORKTREE ]]; then
+      echo "worktree is not a complete Datly 1.0 tree" >&2
+      exit 1
+    fi
+  elif [[ "$ref" == WORKTREE ]]; then
+    echo "WORKTREE requires the main or v1 branch" >&2
     exit 1
   fi
-elif [[ "$ref" == "WORKTREE" ]]; then
-  branch="$(git -C "$repo" branch --show-current 2>/dev/null || true)"
-  if [[ "$branch" != "v1" ]]; then
-    echo "WORKTREE is allowed only when the checked-out branch is v1" >&2
-    exit 1
+  if [[ -z "$ref" ]]; then
+    for candidate in origin/main main origin/v1 v1; do
+      if tree_has_v1 "$candidate"; then
+        ref="$candidate"
+        break
+      fi
+    done
+    if [[ -z "$ref" ]]; then
+      echo "No complete Datly 1.0 tree found on main or v1 (local or origin)" >&2
+      exit 1
+    fi
   fi
-  tree_has_v1 WORKTREE || { echo "worktree is not a complete Datly 1.0 tree" >&2; exit 1; }
 else
   tree_has_v1 "$ref" || { echo "$ref is not a complete Datly 1.0 tree" >&2; exit 1; }
 fi

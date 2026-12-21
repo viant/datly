@@ -1,8 +1,8 @@
-# Contributing to Datly 1.0
+# Contributing to Datly
 
-Develop the new implementation on `v1`; the existing `master` checkout and its
-release history remain independent. See [RELEASING.md](RELEASING.md) for module
-identity and publication order. No 1.0 release tag is implied by this branch.
+Target `main` for Datly platform v1 development and pull requests. Reserve
+`master` for legacy v0 maintenance. See [RELEASING.md](RELEASING.md) for module
+identity and publication order.
 
 Keep contracts typed and preserve supported behavior. Original Datly provides
 the behavior and service-boundary reference. The intentional 1.0 changes separate

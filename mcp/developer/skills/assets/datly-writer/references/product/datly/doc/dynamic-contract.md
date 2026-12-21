@@ -70,6 +70,96 @@ the same Go fields and types. Unchanged parts retain their original linked types
 Named policies can reuse the selected metadata and codec plans, while authorization
 is still resolved for each invocation.
 
+## Select MCP fields and relations
+
+For ordinary readers, MCP `fields` narrows the SQL projection and the encoded
+response. Selecting `id` and `name` skips unrequested child collections.
+Selecting a relation retains the keys needed to attach its rows. Each selected
+child follows its own field selector. Omitting `fields` keeps the default graph.
+The caller's Contract and row authorization apply to every selection.
+
+When a request selects a computed output marked `sqlx:"-"`, Datly retains the
+inputs for that view's hooks. For example, a computed `cpm` can depend on a
+hidden fee relation. The response still contains only the selected public fields.
+Converted output roots also retain their underlying inputs. If a hook needs
+unselected data to populate a **stored** field, declare
+`selector_field_selection(view,'outputOnly')` in the DQL for that view.
+
+Selection is local to each invocation. SQL, relation loading and warmup cache
+matching use the same read mode. Component boundaries clear inherited presentation.
+HTTP keeps its authored selector policy, trusted `Columns` keep their SQL projection
+behavior, and groupable views retain their authored query grain.
+
+MCP `tools/call` returns JSON. The shared output plan also applies selected,
+permitted fields when its existing CSV/XLS/XLSX codecs are used; this does not add
+an export-format argument to MCP tools.
+
+## Discover finite output alternatives
+
+When one tool selects among typed response modes from its arguments, discovery
+has no future arguments to select a mode. An output policy may declare
+`DiscoveryAlternatives []*contract.Policy`: complete alternative policies over
+the same linked storage. The selected policy's `Field` continues to own calls
+and HTTP; only MCP discovery enumerates the alternatives.
+
+```go
+selected := modePolicy(request.Mode, request.Fields)
+selected.DiscoveryAlternatives = []*contract.Policy{
+    modePolicy("summary", nil),
+    modePolicy("entries", nil),
+    modePolicy("export", nil),
+}
+return selected, nil
+```
+
+Here `modePolicy` returns an ordinary named field policy: keep its selected typed
+row holder, give that holder the public name `data`, and hide the other holders.
+It must retain the canonical field types and storage. These are policies, not
+application-supplied JSON schemas. If a mode supports a field projection, its
+discovery policy describes all permitted members with projection-compatible
+requiredness; it does not predict a future requested subset.
+
+Each alternative replaces only its declaring owner's selected policy. All other
+nested and enclosing owners compose in the usual order, with enclosing policies
+retaining final authority. Each alternative is a complete policy, including any
+permissions owned by that same declaring owner. Build all alternatives from the
+same current authorization decision. Datly invokes each provider once per
+discovery operation, rather than rebinding authorization per branch.
+
+Discovery publishes `anyOf` over complete object envelopes, preserving the
+homogeneous array shape in each branch. It does not publish an `items:anyOf`
+union. `anyOf` allows overlapping projections, null and empty arrays; `oneOf`
+would reject valid overlapping modes. Existing native schema openness remains
+unchanged. Ordinary output schemas and HTTP behavior remain unchanged when no
+alternatives are declared.
+
+Named variants prepare native schemas once in the existing bounded registration
+cache, separately for declared MCP case formats. A format failure retains its cause
+without suppressing valid sibling formats. Common preparation failures are retried;
+cancellation and dependency failures do not poison retained variants. Current authorization and policy
+hooks still run on every request. `NoCache` and unnamed policies bypass retained
+variant artifacts. Multiple declaring owners form complete combinations bounded
+by that registration's variant capacity (currently 64 in Runtime). A distinct
+retained selected policy also consumes a slot; selection that overlaps a branch
+still permits the full capacity of alternatives. Overflow,
+zero-capacity discovery, nil branches, recursive alternatives, unsupported codecs
+and branch errors fail explicitly. Cancellation and dependency causes propagate;
+the runtime never substitutes a default schema after failure. Calls do not
+prepare discovery branches.
+
+Input execution plans use the same bounded registration-owned variant cache.
+Named policies retain only immutable route/binding metadata; authorization and
+policy hooks still run for every operation. Equivalent warm input variants do
+not recompile their binding plan. `NoCache`, unnamed policies, eviction and a
+new registration generation retain their ordinary preparation behavior.
+
+Native body representation binding preserves the request source's unknown-field
+policy, aliases, declared transformations, decoder ownership and presence.
+Strict MCP admission remains opt-in through `strictArguments: true`; lenient is
+the default. A dynamic Contract does not enable strictness. Known-hidden inputs
+retain native filtering behavior, while arbitrary unknown inputs follow the
+selected source policy. Ordinary REST defaults remain unchanged.
+
 The hook uses `github.com/viant/bindly` and `github.com/viant/xdatly/contract`.
 Schema discovery runs the hook and any explicitly bound dependencies, such as an
 auth component; it does not run the target business handler.
@@ -102,7 +192,7 @@ policy names; keep the transport gate in one place and compose it with existing
 field policies without replacing authorization. Do not mutate the declared Go
 metadata or change existing JSON names.
 
-The native [transport regression](https://github.com/viant/datly/blob/v1/mcp/service_enum_scope_test.go) alternates
+The native [transport regression](https://github.com/viant/datly/blob/main/mcp/service_enum_scope_test.go) alternates
 MCP discovery/calls and HTTP requests against the same component, checking both
 input and output representations.
 
@@ -701,7 +791,7 @@ errors retain their causes; MCP presents dependency failures through its normal
 tool-error path, preserving explicit public error bodies.
 
 See the native HTTP/MCP isolation and call-count tests in
-[`runtime/contract_dependency_reuse_test.go`](https://github.com/viant/datly/blob/v1/runtime/contract_dependency_reuse_test.go).
+[`runtime/contract_dependency_reuse_test.go`](https://github.com/viant/datly/blob/main/runtime/contract_dependency_reuse_test.go).
 
 ## Policy cache key examples
 
@@ -726,3 +816,56 @@ Contract variant reuse. A bypass on any parent/nested policy bypasses the compos
 variant. Named policies remain cached by default, preserving existing behavior.
 Authorization is still resolved on each invocation. See the [operation example](contract-operation.md)
 for the full cache behavior table and sparse-PATCH example.
+
+## Native report sources over MCP
+
+Native cube and compose tools resolve the Contract of their exact source reader.
+They use the selected source output metadata to describe permitted dimensions,
+measures and relations. Source input visibility follows the exact declared input
+binding; hiding an output metric does not remove an unrelated trusted filter.
+Application `Contract(ctx, binder)` signatures and authorization owners stay the
+same. REST report behavior is unchanged by this MCP projection.
+
+Hidden source members cannot be selected through report aliases, expressions,
+WHERE, ordering, joins or later UNION branches. Compose checks every frame in its
+actual provider scope before preparing the first source query. Server-owned
+calculations retain their internal fields; this does not rewrite source SQL or
+replace row-authorization predicates.
+
+Registration owns the source holder, structural indexes, relation provenance and
+input binding map. The existing bounded Contract variant owns immutable selected
+visibility and name-recognition metadata. Only protected selector spellings are
+recognized for rejection; they do not return to discovery or gain execution
+authority. Named policy identities include source input and output selections.
+Unnamed and `NoCache` policies keep preparation local to the operation.
+
+The existing request binding handoff can carry a selected native input plan and
+successfully resolved declared dependencies into query preparation. Reuse requires
+the exact completed selection, original prepared artifact, operation/frame,
+provider scope and fresh source evidence. Checks run before binding and after
+public/selector binding. A stale source produces the existing typed binding error;
+cancellation, deadlines and dependency causes keep their original identity.
+Fresh operations resolve authorization again. No new application flag, auth cache
+or permission decision is introduced.
+
+Literal scalar enums and typed numeric/string collection enums use their existing
+native codecs and predicates through the report filter bridge. Scalar-union
+report filters (`enumAccept:"scalar"` on a scalar) remain a separate unsupported
+capability: this bridge must not be assumed to retain number/string identity or
+large-integer precision. Ordinary body enum binding is a different path.
+
+### Bounded child pages
+
+For SQLite and MySQL, a scalar relation with an explicit batch size greater than
+one, a fixed selector order over output columns and a positive selector default
+limit uses one ordered, limited SQL branch per key. A single statement combines
+up to 100 branches, subject to the configured batch size and bind budget. The
+same fixed order applies to the combined page. A page size above the declared
+default is capped before the page offset is calculated. Give the order a unique
+tie breaker to keep pages stable.
+
+For example, use `selector_default_order(items,'ITEM_ID ASC')`,
+`selector_default_limit(items,100)` and `batch_size(items,32)` with child
+page and limit selectors. This path requires a fixed projection and ordering.
+Read-all, grouped, locked, partitioned, composite and post-attachment windows
+retain their existing execution strategies.

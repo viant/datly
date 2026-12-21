@@ -1,33 +1,35 @@
 # Release branches and module identity
 
-Keep the existing xdatly `main` and Datly `master` branches available for their
-current releases. Development of the new implementation takes place on a `v1`
-branch in each repository. Separate worktrees keep those changes independent.
-Do not merge the new implementation into the existing release branches as part
-of this migration.
+Datly platform v1 uses `main` for development and `v1.x.y` tags for releases.
+Legacy v0 maintenance stays on `master`. The [v0.40.0 release](https://github.com/viant/datly/releases/tag/v0.40.0)
+records the legacy tip at the transition. Preserve published tags and keep the
+two histories separate.
 
-| Repository | Existing release branch | New branch | Go module |
-| --- | --- | --- | --- |
-| viant/xdatly | main | v1 | github.com/viant/xdatly |
-| viant/datly | master | v1 | github.com/viant/datly |
+Both lines use `github.com/viant/datly`. Pin a released version for reproducible
+builds. Go resolves `@v1` as a semantic version prefix. Use `@main` to resolve the
+development branch or specify a commit for an exact development revision.
 
-Use the canonical module paths above. A branch named `v1` does not add `/v1`
-to Go imports. xdatly is one module; the runtime depends on this SDK,
-and the SDK must not depend on the runtime.
+To migrate an existing local checkout tracking the former `v1` branch, first
+check for unpublished changes and an existing local `main`. With `v1` checked
+out and no local `main`, run the following commands.
+
+```sh
+git fetch origin main
+git branch -m main
+git branch --set-upstream-to=origin/main main
+git remote set-head origin -a
+```
 
 ## Publication order
 
-1. Review the SDK migration and run its full tests and dependency-boundary check.
-2. Commit the SDK changes on `v1`; push that branch when ready for consumers.
-3. Resolve the pushed SDK commit to its real Go module version and pin that
-   version in Datly's `v1` branch.
-4. Run Datly's regression and generated-component checks against the published
-   SDK and native dependencies, then commit and push its `v1` branch.
-5. Create release tags only after the release gates pass. Branch publication and
-   a version tag are separate actions; no `v1.0.0` tag is implied by this document.
-
-To publish the prepared local branch explicitly, use `git push -u origin v1`
-from its worktree. The current migration does not push or create tags itself.
+1. Verify the platform SDK on the `viant/xdatly` repository’s `v1` branch.
+   Run its full tests and dependency-boundary check before publishing SDK changes.
+   The SDK module `github.com/viant/xdatly` must remain independent of Datly.
+2. Pin the published SDK version in Datly and verify the resolved dependencies.
+3. Run the [regression and generated-component checks](CONTRIBUTING.md) on the
+   intended Datly revision. Review public API compatibility with the last release.
+4. Publish the verified revision on `main`. Create a new release tag only after
+   the release checks pass. Changing the default branch does not publish a release.
 
 ## Native report time input compatibility
 

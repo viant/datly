@@ -1,8 +1,8 @@
 # Project instructions
 
-## Datly 1.0 branch policy
+## Datly platform v1 branch policy
 
-- Make all Datly changes in this existing checkout on `v1`. Verify the branch before editing.
+- Make all Datly changes in this existing checkout on `main`. Verify the branch before editing.
 - Do not create additional Datly development branches or worktrees. Preserve other contributors' uncommitted work.
 
 ## Capability reuse and explicit user approval

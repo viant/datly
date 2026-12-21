@@ -50,6 +50,26 @@ with later declarations winning equal-priority ties; duplicate warmup
 names or index identities fail initialization. Warmup HTTP requires
 explicit administration policy and a server-owned lifetime.
 
+For an indexed fill that precomputes physical SQL bounds, attach an explicit
+`.WithBoundaryPredicate(1,'handler','package.Bounds')` to an existing logical input
+such as a required named window. Expand its group as a conjunct in the fact view.
+The handler implements `exec.WarmupBoundaryPredicate`. Bind the internal typed
+prequery on that handler or invoke it inside `ComputeBoundary`. An independently
+required component input still binds on regular reads. Return bound SQL criteria,
+the authored index column and its covered keys. A nil key slice admits only
+returned groups. An explicit key slice additionally records known empty groups.
+Every admitted group must be complete for the ordinary query. For example,
+activity in the last 24 months can select advertisers, while their lifetime
+boundaries must include their entire relevant history.
+
+The reader computes each boundary declaration once per view, case and index fill.
+Regular reads and cache matching never invoke the handler. Fill SQL includes its
+predicate and arguments. The indexed key replays the ordinary predicate evaluations
+with the boundary occurrence omitted. Include all semantic filters, authorization
+and grouping in the ordinary query. A missing group uses normal fallback, and
+cache-only reads report a miss. This requires an Aerospike provider supporting
+`IndexByPopulation`. A LIMIT-truncated fill cannot certify complete groups.
+
 Warm a full ordinary projection, then narrow compatible regular fields. Cubes
 must retain every warmed dimension and may select a subset of measures. Dropping
 a dimension requires reaggregation. Parent release-candidate race tests pass on

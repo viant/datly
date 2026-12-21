@@ -70,6 +70,16 @@ relations do not execute solely to populate hidden payloads. Keep complete
 join keys internally for relation assembly, even when no parent scalar is
 selected. Request-specific presentation must not mutate shared registered shapes.
 
+## Select a stored field through its MCP contract
+
+A stored reader field declared with `json:"-" selectorVisibility:"contract"`
+can be selected in MCP when the effective output contract gives it a public
+name. Author the tags with `tag(view.column, 'json:"-" selectorVisibility:"contract"')`
+and use the name from the MCP output contract in `Fields`. Datly validates
+the field before reading from the database and uses the normal sparse output
+filter. With the default HTTP contract, the field's Go and SQL aliases yield
+the standard unknown-field error.
+
 ## Preserve lifecycle inputs during response selection
 
 `Fields` projects SQL scalars and prunes relations by default. For a view whose
@@ -87,6 +97,16 @@ retains the complete read workload even for a small response. Explicit trusted
 `Columns` and relation restrictions continue to narrow reads. Each child view
 keeps its independently authored mode and selectors; the mode does not mutate
 request values or shared view policy.
+
+For an unbounded, to-many child read whose parent derives values from all
+authorized children, `selector_window_after_relation(child,true)` applies
+explicit MCP order, page, offset and limit after the relation hooks complete.
+The existing child query and default hook ordering supply the complete graph.
+REST keeps its query-phase selector behavior. The existing whitelist governs
+explicit ordering and must name projected integer fields. Null sorts first in
+ascending order. With no ordering request, paging follows the order left by
+the lifecycle hook. Use output-only selection when projected fields also feed
+the lifecycle calculation.
 
 ## Formats and their bounded representations
 
