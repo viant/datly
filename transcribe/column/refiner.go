@@ -492,6 +492,13 @@ func directSourceTable(SQL string) string {
 	if err != nil {
 		return ""
 	}
+	return directSourceTableFromQuery(parsed)
+}
+
+func directSourceTableFromQuery(parsed *query.Select) string {
+	if parsed == nil {
+		return ""
+	}
 	// A set operation, including one nested inside a derived source, does not
 	// establish one explicit physical table. Lineage can legitimately converge
 	// on the same table across branches, but that is insufficient writer or

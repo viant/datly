@@ -20,6 +20,10 @@ func resolveResultSources(columns []*spec.Column, source *spec.ViewSource) (resu
 	if err != nil {
 		return nil, err
 	}
+	return lineage.resolveResultSources(columns)
+}
+
+func (lineage *projectionLineage) resolveResultSources(columns []*spec.Column) (resultSourceIdentity, error) {
 	result := make(resultSourceIdentity, len(columns))
 	owners := map[string]*spec.Column{}
 	for _, column := range columns {

@@ -119,11 +119,12 @@ func (r *Refiner) ValidateSourceProjections(component *spec.Component, resources
 				if strings.TrimSpace(representative) == "" {
 					return fmt.Errorf("conditional projection for view %s has no SELECT alternative", view.Namespace)
 				}
-				analysis, err := projectionAnalysisSQL(representative, inputs)
-				if err != nil {
-					return fmt.Errorf("static projection for view %s: %w", view.Namespace, err)
+				analysis, parsed, parseErr := sqlanalysis.Parse(representative, inputs.validate)
+				// Template analysis errors return no safe SQL. Plain dialect SQL
+				// may still have a readable SELECT list without table lineage.
+				if parseErr != nil && analysis == "" {
+					return fmt.Errorf("static projection for view %s: %w", view.Namespace, parseErr)
 				}
-				source.SQL = analysis
 				columns, err := (dsql.SelectorProjection{SQL: analysis}).Columns(nil)
 				if err != nil {
 					return fmt.Errorf("invariant projection for view %s requires column discovery: %w", view.Namespace, err)
@@ -132,11 +133,22 @@ func (r *Refiner) ValidateSourceProjections(component *spec.Component, resources
 				for _, column := range columns {
 					names = append(names, column.OutputName())
 				}
-				if source.Table == "" {
-					source.Table = directSourceTable(analysis)
+				table := source.Table
+				if table == "" && parseErr == nil {
+					table = directSourceTableFromQuery(parsed)
+				}
+				lineage := &projectionLineage{}
+				if strings.TrimSpace(table) != "" {
+					if parseErr != nil {
+						return fmt.Errorf("parse table projection lineage: %w", parseErr)
+					}
+					lineage, err = (projectionLineageResolver{table: table}).query(parsed)
+					if err != nil {
+						return err
+					}
 				}
 				resultView := sqlResultView(view)
-				identities, err := resolveResultSources(resultView.Columns, source)
+				identities, err := lineage.resolveResultSources(resultView.Columns)
 				if err != nil {
 					return err
 				}
