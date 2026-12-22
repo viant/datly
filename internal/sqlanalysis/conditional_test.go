@@ -79,6 +79,28 @@ func TestConditionalSQLCollapsesEquivalentAlternatives(t *testing.T) {
 		t.Fatalf("equivalent branches: %#v", variants)
 	}
 }
+
+func TestRepresentativeSQLUsesOneBranch(t *testing.T) {
+	source := "SELECT id"
+	for i := 0; i < 70; i++ {
+		source += fmt.Sprintf(" #if($Flag%d) ,col%d #else ,other%d #end", i, i, i)
+	}
+	source += " FROM items"
+	actual, err := RepresentativeSQL(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(actual, "other") || !strings.Contains(actual, ",col69") || strings.Contains(actual, "#if") {
+		t.Fatalf("unexpected representative: %s", actual)
+	}
+	if _, err := ConditionalSQL(source); err == nil {
+		t.Fatal("explicit exhaustive analysis must retain its bound")
+	}
+	actual, err = RepresentativeSQL("SELECT #if(false) bad #elseif(true) id #else name #end FROM items")
+	if err != nil || actual != "SELECT  id  FROM items" {
+		t.Fatalf("constant branch = %q, %v", actual, err)
+	}
+}
 func TestConditionalSQLConstantConditionsAndProtectedMarkers(t *testing.T) {
 	source := `SELECT '__datly_conditional_literal_dollar #end' AS label FROM items #if(false) WHERE bad=1 #elseif(true) WHERE id=1 #else WHERE bad=2 #end`
 	variants, err := ConditionalSQL(source)

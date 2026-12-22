@@ -18,6 +18,21 @@ import (
 // expressions are never executed. Callers must validate every alternative, not
 // infer one table/projection from a chosen runtime branch. Authored SQL is kept.
 func ConditionalSQL(source string, validators ...InputValidator) ([]string, error) {
+	return conditionalSQL(source, false, validators...)
+}
+
+// RepresentativeSQL selects one deterministic analysis-only statement for
+// schema discovery. Unknown conditions select their first branch. The authored
+// template remains responsible for runtime SQL and the declared result shape.
+func RepresentativeSQL(source string, validators ...InputValidator) (string, error) {
+	variants, err := conditionalSQL(source, true, validators...)
+	if err != nil {
+		return "", err
+	}
+	return variants[0], nil
+}
+
+func conditionalSQL(source string, representative bool, validators ...InputValidator) ([]string, error) {
 	prefix := "__datly_conditional_literal_"
 	for strings.Contains(source, prefix) {
 		prefix += "_"
@@ -47,7 +62,7 @@ func ConditionalSQL(source string, validators ...InputValidator) ([]string, erro
 				depth++
 				stack = append(stack, keyword)
 			}
-			if depth > 32 || count > 64 {
+			if depth > 32 || (!representative && count > 64) {
 				return nil, fmt.Errorf("conditional SQL requires bounded discovery (maximum 32 levels and 64 conditions)")
 			}
 			start := end
@@ -105,7 +120,7 @@ func ConditionalSQL(source string, validators ...InputValidator) ([]string, erro
 	if err != nil {
 		return nil, fmt.Errorf("parse conditional SQL: %w", err)
 	}
-	ctx := &conditionalContext{restore: restore.Replace, markers: map[string]string{}, prefix: prefix, locals: map[string]bool{}}
+	ctx := &conditionalContext{restore: restore.Replace, markers: map[string]string{}, prefix: prefix, locals: map[string]bool{}, representative: representative}
 	ctx.collectLocals(block)
 	if len(validators) > 0 {
 		ctx.validate = validators[0]
@@ -146,11 +161,12 @@ type conditionalVariant struct {
 	bindings map[string]string
 }
 type conditionalContext struct {
-	restore  func(string) string
-	validate InputValidator
-	markers  map[string]string
-	prefix   string
-	locals   map[string]bool
+	restore        func(string) string
+	validate       InputValidator
+	markers        map[string]string
+	prefix         string
+	locals         map[string]bool
+	representative bool
 }
 
 func cloneBindings(src map[string]string) map[string]string {
@@ -210,7 +226,7 @@ func (c *conditionalContext) block(block *stmt.Block, states []conditionalVarian
 						}
 						alternatives = append(alternatives, bodies...)
 					}
-					if known && truth {
+					if (known && truth) || (c.representative && len(alternatives) > 0) {
 						unconditional = true
 						break
 					}
@@ -242,7 +258,11 @@ func (c *conditionalContext) block(block *stmt.Block, states []conditionalVarian
 				// One item checks the terminal body; two check both HasNext branches
 				// and their join. No runtime collection is read or expanded. Empty
 				// collections remain owned by the authored surrounding condition.
-				for _, size := range []int{1, 2} {
+				sizes := []int{1, 2}
+				if c.representative {
+					sizes = sizes[:1]
+				}
+				for _, size := range sizes {
 					bodies := []conditionalVariant{{bindings: cloneBindings(state.bindings)}}
 					for i := 0; i < size; i++ {
 						for j := range bodies {
@@ -321,13 +341,14 @@ func (c *conditionalContext) selector(value ast.Expression, bindings map[string]
 }
 func (c *conditionalContext) append(text string, bindings map[string]string) (string, error) {
 	scanner := sqlsource.NewCodeScanner(text, 0)
+	input := []byte(text)
 	previous := 0
 	var out strings.Builder
 	for pos, ok := scanner.Next(); ok; pos, ok = scanner.Next() {
 		if pos < previous || text[pos] != '$' {
 			continue
 		}
-		cursor := parsly.NewCursor("", []byte(text), 0)
+		cursor := parsly.NewCursor("", input, 0)
 		cursor.Pos = pos + 1
 		selector, err := veltyparser.MatchSelector(cursor)
 		if err != nil {

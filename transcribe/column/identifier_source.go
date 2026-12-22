@@ -90,13 +90,18 @@ func authoredDiscoveryTable(source *spec.ViewSource, input *TemplateInput, auxil
 	} else if table == "" && sqltext.Token("#if").Contains(analysis) {
 		// A conditional expression can obscure otherwise identical FROM
 		// lineage. Keep the authored table only when every branch proves it.
-		variants, variantErr := sqlanalysis.ConditionalSQL(analysis)
-		if variantErr == nil && len(variants) > 1 {
-			table = directSourceTable(variants[0])
-			for _, variant := range variants[1:] {
-				if !strings.EqualFold(table, directSourceTable(variant)) {
-					table = ""
-					break
+		// A derived or otherwise nonphysical representative cannot prove a
+		// common table; skip enumeration in this frequent reporting case.
+		representative, variantErr := sqlanalysis.RepresentativeSQL(analysis)
+		if variantErr == nil && directSourceTable(representative) != "" {
+			variants, variantErr := sqlanalysis.ConditionalSQL(analysis)
+			if variantErr == nil && len(variants) > 1 {
+				table = directSourceTable(variants[0])
+				for _, variant := range variants[1:] {
+					if !strings.EqualFold(table, directSourceTable(variant)) {
+						table = ""
+						break
+					}
 				}
 			}
 		}

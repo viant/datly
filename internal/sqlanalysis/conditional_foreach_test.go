@@ -29,6 +29,10 @@ func TestConditionalSQLPredicateForEach(t *testing.T) {
 		if len(variants) < 2 {
 			t.Fatalf("missing loop alternatives: %#v", variants)
 		}
+		representative, err := RepresentativeSQL(source, loopInputs)
+		if err != nil || representative != variants[0] {
+			t.Fatalf("representative loop differs from the first alternative: %q, %v", representative, err)
+		}
 		for _, variant := range variants {
 			if strings.Contains(variant, "$member") || strings.Contains(variant, "$name") || strings.Contains(variant, "$selected") {
 				t.Fatalf("unresolved local: %s", variant)

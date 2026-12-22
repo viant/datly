@@ -1,6 +1,8 @@
 package column
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -22,7 +24,22 @@ func TestStaticConditionalProjectionPreservesEmbeddedSQL(t *testing.T) {
 		require.Equal(t, query, string(files["sql/records.sql"].Data))
 	}
 }
-func TestStaticConditionalProjectionChecksEveryBranch(t *testing.T) {
+func TestStaticConditionalProjectionUsesRepresentative(t *testing.T) {
 	component := &spec.Component{RootView: &spec.View{Name: "Records", Namespace: "r", Source: &spec.ViewSource{SQL: "SELECT #if($Flag) id #else name #end FROM records"}, Columns: []*spec.Column{{Name: "id", Source: "id", Type: spec.TypeRef{Name: "int"}, ExplicitType: true}}}}
+	require.NoError(t, New(Connections{}).ValidateSourceProjections(component, nil))
+	component.RootView.Columns[0].Name = "absent"
+	component.RootView.Columns[0].Source = "absent"
 	require.Error(t, New(Connections{}).ValidateSourceProjections(component, nil))
+}
+
+func TestStaticProjectionWithManyIndependentConditions(t *testing.T) {
+	var query strings.Builder
+	query.WriteString("SELECT id FROM records WHERE 1=1")
+	for index := 0; index < 20; index++ {
+		fmt.Fprintf(&query, " #if($Flag%d) AND col%d = 1 #end", index, index)
+	}
+	sql := query.String()
+	component := &spec.Component{RootView: &spec.View{Name: "Records", Namespace: "r", Source: &spec.ViewSource{SQL: sql}, Columns: []*spec.Column{{Name: "id", Source: "id", Type: spec.TypeRef{Name: "int"}, ExplicitType: true}}}}
+	require.NoError(t, New(Connections{}).ValidateSourceProjections(component, nil))
+	require.Equal(t, sql, component.RootView.Source.SQL)
 }

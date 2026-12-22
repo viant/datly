@@ -73,8 +73,9 @@ func validateAnnotations(view *spec.View, projected []string, identities resultS
 	return nil
 }
 
-// ValidateSourceProjections is the no-database validation path. An unresolved
-// wildcard needs discovery; authored annotations are not evidence of outputs.
+// ValidateSourceProjections checks a representative SQL projection without a
+// database. An unresolved wildcard needs discovery; authored annotations are
+// not evidence of outputs. Conditional result shapes are the author's contract.
 // An optional resolver validates input member paths using source or linked types.
 func (r *Refiner) ValidateSourceProjections(component *spec.Component, resources fs.FS, resolvers ...*typecatalog.Resolver) error {
 	if component == nil {
@@ -111,51 +112,36 @@ func (r *Refiner) ValidateSourceProjections(component *spec.Component, resources
 				SQL = "SELECT * FROM " + source.Table
 			}
 			if SQL != "" {
-				variants, err := sqlanalysis.ConditionalSQL(SQL, inputs.validate)
+				representative, err := sqlanalysis.RepresentativeSQL(SQL, inputs.validate)
 				if err != nil {
 					return fmt.Errorf("static projection for view %s: %w", view.Namespace, err)
 				}
-				var contract []string
-				checked := false
-				for _, variant := range variants {
-					if strings.TrimSpace(variant) == "" {
-						continue
-					}
-
-					analysis, err := projectionAnalysisSQL(variant, inputs)
-					if err != nil {
-						return fmt.Errorf("static projection for view %s: %w", view.Namespace, err)
-					}
-					SQL := analysis
-					source := source.Clone()
-					source.SQL = analysis
-					columns, err := (dsql.SelectorProjection{SQL: SQL}).Columns(nil)
-					if err != nil {
-						return fmt.Errorf("invariant projection for view %s requires column discovery: %w", view.Namespace, err)
-					}
-					names := make([]string, 0, len(columns))
-					for _, column := range columns {
-						names = append(names, column.OutputName())
-					}
-					if source.Table == "" {
-						source.Table = directSourceTable(SQL)
-					}
-					resultView := sqlResultView(view)
-					identities, err := resolveResultSources(resultView.Columns, source)
-					if err != nil {
-						return err
-					}
-					if err := validateResultAnnotations(resultView, names, identities); err != nil {
-						return err
-					}
-					if checked && !reflect.DeepEqual(contract, names) {
-						return fmt.Errorf("conditional projection for view %s changes output columns; requires bound discovery", view.Namespace)
-					}
-					contract = names
-					checked = true
-				}
-				if !checked {
+				if strings.TrimSpace(representative) == "" {
 					return fmt.Errorf("conditional projection for view %s has no SELECT alternative", view.Namespace)
+				}
+				analysis, err := projectionAnalysisSQL(representative, inputs)
+				if err != nil {
+					return fmt.Errorf("static projection for view %s: %w", view.Namespace, err)
+				}
+				source.SQL = analysis
+				columns, err := (dsql.SelectorProjection{SQL: analysis}).Columns(nil)
+				if err != nil {
+					return fmt.Errorf("invariant projection for view %s requires column discovery: %w", view.Namespace, err)
+				}
+				names := make([]string, 0, len(columns))
+				for _, column := range columns {
+					names = append(names, column.OutputName())
+				}
+				if source.Table == "" {
+					source.Table = directSourceTable(analysis)
+				}
+				resultView := sqlResultView(view)
+				identities, err := resolveResultSources(resultView.Columns, source)
+				if err != nil {
+					return err
+				}
+				if err := validateResultAnnotations(resultView, names, identities); err != nil {
+					return err
 				}
 			}
 		}

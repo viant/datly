@@ -279,35 +279,27 @@ func readTemplateAnalysisBody(source string) (string, error) {
 					return "", analysisError
 				}
 				_, parsed, err := sqlanalysis.Parse(result.String(), nil)
-				queryBranch = queryBranch || (err == nil && parsed != nil && len(parsed.List) > 0)
+				if err == nil && parsed != nil && len(parsed.List) > 0 {
+					queryBranch = true
+					if err = validateDatabaseSQL(parsed); err != nil {
+						return "", err
+					}
+				}
 				result.Reset()
 			}
 			if queryBranch {
-				variants, err := sqlanalysis.ConditionalSQL(source)
+				representative, err := sqlanalysis.RepresentativeSQL(source)
 				if err != nil {
 					return "", err
 				}
-				var queries []string
-				complete := true
-				for _, variant := range variants {
-					if strings.TrimSpace(variant) == "" {
-						continue
-					}
-					analysis, parsed, err := sqlanalysis.Parse(variant, nil)
-					if err != nil || parsed == nil || len(parsed.List) == 0 {
-						complete = false
-						break
-					}
+				analysis, parsed, err := sqlanalysis.Parse(representative, nil)
+				if err == nil && parsed != nil && len(parsed.List) > 0 {
 					if err := validateDatabaseSQL(parsed); err != nil {
 						return "", err
 					}
-					queries = append(queries, "("+analysis+")")
-				}
-				if complete && len(queries) > 0 {
-					// Complete query alternatives cannot be concatenated as clauses.
-					// Retain every alternative for metadata analysis; restore replaces
-					// this analysis-only set operation with the original template.
-					return strings.Join(queries, " UNION ALL "), nil
+					// Use one complete query for projection discovery. Restore replaces
+					// this analysis-only statement with the original template.
+					return "(" + analysis + ")", nil
 				}
 			}
 		}

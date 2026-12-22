@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -59,6 +60,23 @@ WHERE 1=1 ${predicate.Builder().CombineAnd($predicate.FilterGroup(1,"AND")).Buil
 	}
 	if !strings.Contains(actual.Source.SQL, body) {
 		t.Fatalf("conditional CTE/predicate query was changed: %s", actual.Source.SQL)
+	}
+}
+
+func TestReaderConditionalQueryWithManyIndependentFilters(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("#if($Enabled) SELECT a.id FROM active_records a WHERE 1=1")
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&body, " #if($Flag%d) AND a.col%d=1 #end", i, i)
+	}
+	body.WriteString(" #else SELECT b.id FROM archived_records b #end")
+	sql := "SELECT r.*,use_connector(r,'main') FROM (" + body.String() + ") r"
+	actual, err := NewReader().Compile(ReadInput{SQL: sql, View: &spec.View{Name: "reader", Source: &spec.ViewSource{SQL: sql}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(actual.Source.SQL, body.String()) || actual.Source.Table != "" {
+		t.Fatalf("conditional source changed or supplied table authority: %#v", actual.Source)
 	}
 }
 
