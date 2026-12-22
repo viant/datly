@@ -22,7 +22,7 @@ git remote set-head origin -a
 
 ## Publication order
 
-1. Verify the platform SDK on the `viant/xdatly` repository’s `v1` branch.
+1. Verify the platform SDK on the `viant/xdatly` repository’s `main` branch.
    Run its full tests and dependency-boundary check before publishing SDK changes.
    The SDK module `github.com/viant/xdatly` must remain independent of Datly.
 2. Pin the published SDK version in Datly and verify the resolved dependencies.
