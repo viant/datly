@@ -1331,3 +1331,38 @@ func TestWarmupResultFetchWorkersDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestWarmupMissingGroupDeclaration(t *testing.T) {
+	const base = "#package('example.com/cache')\n#setting($_ = $route('/records','GET'))\n#setting($_ = $cache('records'))\n"
+	for _, tc := range []struct {
+		settings []string
+		want     string
+		invalid  bool
+	}{
+		{[]string{"'id'"}, "", false},
+		{[]string{"'id','OnMissingGroup=empty'"}, "empty", false},
+		{[]string{"'id'", "'id','OnMissingGroup=fallback'"}, "fallback", false},
+		{[]string{"'id','OnMissingGroup=typo'"}, "", true},
+		{[]string{"'id','OnMissingGroup=empty','OnMissingGroup=fallback'"}, "", true},
+		{[]string{"'id','OnMissingGroup=empty'", "'id','OnMissingGroup=fallback'"}, "", true},
+	} {
+		source := base
+		for _, settings := range tc.settings {
+			source += "#setting($_ = $cache_warmup(" + settings + "))\n"
+		}
+		c, err := parseComponentSource("example.com/cache", "records", source+"SELECT 1")
+		if tc.invalid {
+			if err == nil {
+				t.Errorf("accepted %s", tc.settings)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := c.Settings.Cache.Warmup
+		if string(w.OnMissingGroup) != tc.want || len(w.Cases) != 0 {
+			t.Errorf("unexpected parsed settings: %+v", w)
+		}
+	}
+}

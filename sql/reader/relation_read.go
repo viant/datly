@@ -361,6 +361,7 @@ func (r *relationRead) applyWarmupMatcher(ctx context.Context, query, matcher *c
 	if indexColumn := strings.TrimSpace(settings.IndexColumn); indexColumn != "" {
 		matcher.By = indexColumn
 	}
+	matcher.OnMissingGroup = settings.OnMissingGroup
 	matcher.IdentitySQL = identity.SQL
 	matcher.IdentityArgs = identity.Args
 	matcher.Limit = identity.Limit

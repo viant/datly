@@ -226,3 +226,50 @@ ${predicate.Builder().CombineAnd($predicate.FilterGroup(0,"AND"),$predicate.Filt
 		require.Equal(t, 42., result.([]*cacheScopeRow)[0].Spend)
 	}
 }
+
+func TestNativeWarmupMissingGroupPolicy(t *testing.T) {
+	endpoint := os.Getenv("DATLY_TEST_AEROSPIKE")
+	if endpoint == "" {
+		t.Skip("requires a dedicated DATLY_TEST_AEROSPIKE instance")
+	}
+	ctx := t.Context()
+	pool := &aerospike.Pool{}
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	for _, tc := range []struct {
+		name   string
+		policy cache.MissingGroupPolicy
+		want   int
+	}{
+		{"default", "", 0},
+		{"empty", cache.MissingGroupEmpty, 0},
+		{"fallback", cache.MissingGroupFallback, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := sqlite.New(t)
+			require.NoError(t, h.ExecStatements(ctx, "CREATE TABLE records(order_id INTEGER,campaign_id INTEGER,spend REAL)", "INSERT INTO records VALUES(7,101,3.0)"))
+			component := &spec.Component{
+				Key:      spec.Key{Kind: spec.KindComponent, Name: "Records"},
+				Settings: &spec.Settings{Cache: &spec.CacheSettings{Warmup: &spec.CacheWarmupSettings{IndexColumn: "campaign_id", IndexParameter: "CampaignID", OnMissingGroup: tc.policy}}},
+				RootView: &spec.View{Name: "records", Source: &spec.ViewSource{SQL: "SELECT order_id,campaign_id,spend FROM records WHERE (:CampaignID=0 OR campaign_id=:CampaignID)"}},
+			}
+			inType, outType := reflect.TypeFor[cacheScopeInput](), reflect.TypeFor[[]*cacheScopeRow]()
+			plan, err := compiler.Compile(compiler.Input{Component: component, InputType: inType, OutputType: outType, DirectViewType: outType})
+			require.NoError(t, err)
+			settings := &spec.CacheSettings{Enabled: true, Provider: endpoint, Location: fmt.Sprintf("missing_%d", time.Now().UnixNano()), TTL: "1m"}
+			native, err := (cacheconfig.Config{Identity: "missing-groups", Settings: settings, Aerospike: pool}).New()
+			require.NoError(t, err)
+			execution, err := reader.NewExecution(reader.Config{Component: component, InputType: inType, OutputType: outType, Plan: plan, SQL: &dsql.SQLComponent{DB: h.DB}, ReadCaches: map[*data.View]cache.Cache{plan.Root.View: native}})
+			require.NoError(t, err)
+			var preparations atomic.Int32
+			b := cacheScopeBinder{input: &cacheScopeInput{}, preparations: &preparations}
+			_, err = execution.Warmup(ctx, dexec.ReaderWarmupInvocation{Input: b.input, Binder: b, Parameters: b.parameters()})
+			require.NoError(t, err)
+			// This key was created after publication. Only fallback can see it.
+			require.NoError(t, h.ExecStatements(ctx, "INSERT INTO records VALUES(8,102,4.0)"))
+			b.input = &cacheScopeInput{CampaignID: 102}
+			answer, err := execution.Read(ctx, b.input, b, b.parameters())
+			require.NoError(t, err)
+			require.Len(t, answer.([]*cacheScopeRow), tc.want)
+		})
+	}
+}

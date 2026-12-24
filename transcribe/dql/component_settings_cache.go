@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/viant/datly/spec"
+	sqlcache "github.com/viant/sqlx/io/read/cache"
 )
 
 func parseCacheSettings(args []string, tail string) (*spec.CacheSettings, error) {
@@ -98,6 +99,15 @@ func ParseCacheWarmupSettings(args []string) (*spec.CacheWarmupSettings, error) 
 				return nil, fmt.Errorf("warmup connector was empty")
 			}
 			ret.Connector = value
+		case "onmissinggroup":
+			policy := sqlcache.MissingGroupPolicy(value)
+			if err := policy.Validate(); err != nil {
+				return nil, err
+			}
+			if policy == "" || (ret.OnMissingGroup != "" && ret.OnMissingGroup != policy) {
+				return nil, fmt.Errorf("invalid or conflicting warmup OnMissingGroup %q", value)
+			}
+			ret.OnMissingGroup = policy
 		case "resultfetchworkers":
 			workers, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || workers < 1 {
@@ -341,6 +351,12 @@ func mergeCacheWarmupSettings(current, incoming *spec.CacheWarmupSettings) (*spe
 		return nil, fmt.Errorf("conflicting cache warmup index meta: %t != %t", current.IndexMeta, incoming.IndexMeta)
 	}
 	merged := *current
+	if incoming.OnMissingGroup != "" {
+		if merged.OnMissingGroup != "" && merged.OnMissingGroup != incoming.OnMissingGroup {
+			return nil, fmt.Errorf("conflicting warmup OnMissingGroup: %s != %s", merged.OnMissingGroup, incoming.OnMissingGroup)
+		}
+		merged.OnMissingGroup = incoming.OnMissingGroup
+	}
 	if merged.Name == "" {
 		merged.Name = incoming.Name
 	}

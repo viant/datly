@@ -163,6 +163,12 @@ func EffectiveCacheWarmups(warmup *CacheWarmupSettings, warmups []*CacheWarmupSe
 	seenNames := make(map[string]bool, len(ordered))
 	seenIndexes := make(map[string]bool, len(ordered))
 	for _, item := range ordered {
+		if err := item.OnMissingGroup.Validate(); err != nil {
+			return nil, err
+		}
+		if item.OnMissingGroup != "" && strings.TrimSpace(item.IndexColumn) == "" {
+			return nil, fmt.Errorf("warmup onMissingGroup requires an index column")
+		}
 		if item.ResultFetchWorkers != nil && *item.ResultFetchWorkers < 1 {
 			return nil, fmt.Errorf("warmup ResultFetchWorkers must be positive")
 		}

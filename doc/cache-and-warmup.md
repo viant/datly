@@ -89,6 +89,27 @@ successful metadata roundtrip does not establish that path. No fixed row capacit
 throughput, supported production cluster configuration or current vendor-version
 qualification is claimed here. See [status](status.md) for the release boundary.
 
+## Missing keys in complete Aerospike snapshots
+
+An indexed warmup defaults to `onMissingGroup: empty`. Leave the setting
+unset for this behavior. A complete matching scalar generation serves the
+requested keys it contains. An entirely missing selection returns zero rows,
+even when an older exact-query entry contains rows. A newly created key
+becomes visible on the next publication. A group evicted while the marker
+is still live also looks empty.
+
+For readers that require whole-query fallback when a group is missing, set
+`onMissingGroup: fallback` on that warmup, or use the DQL equivalent.
+
+```sql
+#setting($_ = $cache_warmup('order_id','IndexParameter=OrderID','OnMissingGroup=fallback'))
+```
+
+This setting never authorizes SQL for a cache-only request. An incompatible
+SQL identity, different retained arguments or an incomplete marker still
+follow normal miss handling. Selective populations, composite predicates and
+legacy markers retain their existing coverage requirements.
+
 ## Independent keys in a cache-only batch
 
 A trusted caller serving independent scalar-key results can set `IndexCoverage` to a fresh `*cache.IndexCoverage` in `exec.ReaderOptions{CacheOnly: true}`. Datly applies the option to the unpartitioned root after the existing authorization, identity, projection and window checks. A successful Aerospike selected-population lookup returns the published generation, index column and distinct covered keys in first-requested order. Covered keys include groups published with zero rows. The caller can omit an uncovered item while retaining its published siblings. When every selected key misses, the indexed lookup remains a miss. Consume coverage only on a successful read with a populated generation. The result is invocation-local and must not be shared between concurrent requests.
