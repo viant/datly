@@ -20,6 +20,7 @@ import (
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/spec"
 	dsql "github.com/viant/datly/sql"
+	"github.com/viant/sqlx/io/read/cache"
 	xexec "github.com/viant/xdatly/exec"
 )
 
@@ -235,4 +236,81 @@ func TestHTTPWarmupTraceIsolation(t *testing.T) {
 	}
 	require.Empty(t, ids)
 	require.Equal(t, parentBefore, parent.SnapshotForLogging())
+}
+
+// Exercise the same context that reaches the cache reader. Index completion is
+// not publication: the operation can still fail after processing the last row.
+func TestHTTPWarmupIndexProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		status   int
+	}{
+		{"trace progress before failure", false, 500},
+		{"respect server callback", true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, gate := newConfigFixture(t).gated(t)
+			defer rt.Shutdown(context.Background())
+			cfg := warmupConfig()
+			var completed WarmupResult
+			cfg.Warmup.Completed = func(result WarmupResult, _ error) { completed = result }
+			var received int
+			if tc.existing {
+				cfg.Warmup.Lifetime = NewWarmupLifetime(cache.WithIndexProgressCallback(context.Background(), func(e *cache.IndexProgressEvent) {
+					received = e.Rows
+				}))
+			} else {
+				gate.after = errors.New("fixture failure")
+			}
+			var logs testharness.Output
+			h, err := cfg.NewHandler(rt, slog.New(slog.NewJSONHandler(&logs, nil)), "test")
+			require.NoError(t, err)
+			defer h.Shutdown(context.Background())
+			req := httptest.NewRequest("POST", "/admin/warm/records", nil)
+			req.Header.Set("X-Admin", "admin")
+			res := httptest.NewRecorder()
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				h.ServeHTTP(res, req)
+			}()
+			select {
+			case ctx := <-gate.started:
+				cache.EmitIndexProgress(ctx, &cache.IndexProgressEvent{Rows: 500000, Elapsed: 35 * time.Second, Case: "private-case", Dataset: "private-data", Column: "private-column", Done: true})
+			case <-finished:
+				t.Fatal("warmup returned before indexing")
+			case <-time.After(5 * time.Second):
+				close(gate.release)
+				t.Fatal("warmup did not reach the reader")
+			}
+			close(gate.release)
+			<-finished
+			require.Equal(t, tc.status, res.Code)
+			require.NotContains(t, res.Body.String(), "500000")
+			require.NotContains(t, logs.String(), "private-")
+			if tc.existing {
+				require.Equal(t, 500000, received)
+				require.NotContains(t, logs.String(), "datly cache warmup index progress")
+				return
+			}
+			require.Equal(t, "error", completed.Status)
+			require.NotEmpty(t, completed.TraceID)
+			var found int
+			for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+				var record map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &record))
+				if record["msg"] == "datly cache warmup index progress" {
+					found++
+					require.Equal(t, completed.TraceID, record["reqTraceId"])
+					require.Equal(t, completed.Target, record["target"])
+					require.EqualValues(t, 500000, record["rows"])
+					require.Equal(t, "35s", record["indexElapsed"])
+					require.Equal(t, true, record["indexDone"])
+					require.NotEmpty(t, record["elapsed"])
+				}
+			}
+			require.Equal(t, 1, found)
+		})
+	}
 }

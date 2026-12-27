@@ -9,9 +9,11 @@ import (
 	"io"
 	stdhttp "net/http"
 	"net/url"
+	"time"
 
 	"github.com/viant/bindly/provider/values"
 	druntime "github.com/viant/datly/runtime"
+	"github.com/viant/sqlx/io/read/cache"
 	xexec "github.com/viant/xdatly/exec"
 	xlogger "github.com/viant/xdatly/logger"
 )
@@ -38,7 +40,8 @@ func (w *warmupRoutes) snapshot(ctx context.Context, req *stdhttp.Request, endpo
 
 func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *stdhttp.Request, readSelection func() ([]druntime.WarmupCaseSelector, error), logger xlogger.Logger) (WarmupResult, int, error) {
 	result := WarmupResult{Target: e.target.Route.String(), Status: "rejected"}
-	if execution := xexec.GetContext(ctx); execution != nil {
+	execution := xexec.GetContext(ctx)
+	if execution != nil {
 		result.TraceID = execution.TraceID
 	}
 	if e.apiKeyHeader != "" && !(APIKey{Value: e.apiKeyValue}).matchesValue(req.Header.Get(e.apiKeyHeader)) {
@@ -100,6 +103,18 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 		return result, warmupErrorStatus(ctx, 500), err
 	}
 	result.Status = "ok"
+	// SQLX controls the reporting interval. The last index event can precede
+	// publication, so only the operation result determines warmup success.
+	if logger != nil && execution != nil {
+		if _, configured := cache.IndexProgressCallbackFromContext(ctx); !configured {
+			traceID, target, start := result.TraceID, result.Target, execution.StartTime
+			ctx = cache.WithIndexProgressCallback(ctx, func(event *cache.IndexProgressEvent) {
+				logger.Info("datly cache warmup index progress", "reqTraceId", traceID, "target", target,
+					"rows", event.Rows, "indexElapsed", event.Elapsed.String(), "indexDone", event.Done,
+					"elapsed", time.Since(start).String())
+			})
+		}
+	}
 	result.Groups, err = operation.Run(ctx)
 	if err == nil {
 		err = ctx.Err()
