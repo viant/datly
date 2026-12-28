@@ -549,16 +549,29 @@ func directSourceTableFromQuery(parsed *query.Select) string {
 		}
 		table = candidate
 	}
-	if table == "" && parsed.Union == nil {
-		candidate := strings.TrimSpace(sqlparser.TableName(parsed))
-		for _, with := range parsed.WithSelects {
+	if table != "" {
+		return table
+	}
+	// TableName follows the primary FROM through derived tables. Check the
+	// same lexical path: an embedded query can introduce a CTE below the
+	// outer SELECT, while an unrelated JOIN cannot shadow its source.
+	candidate := strings.TrimSpace(sqlparser.TableName(parsed))
+	for scope := parsed; scope != nil && candidate != ""; {
+		for _, with := range scope.WithSelects {
 			if with != nil && strings.EqualFold(strings.TrimSpace(with.Alias), candidate) {
 				return ""
 			}
 		}
-		table = candidate
+		source := scope.From.X
+		switch nested := source.(type) {
+		case *expr.Raw:
+			source = nested.X
+		case *expr.Parenthesis:
+			source = nested.X
+		}
+		scope, _ = source.(*query.Select)
 	}
-	return table
+	return candidate
 }
 
 func evaluateSource(ctx context.Context, source *spec.ViewSource, dialect *info.Dialect, input *TemplateInput, parent *expandedQuery, parentAliases []string) (*expandedQuery, error) {
