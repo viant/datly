@@ -82,8 +82,12 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 				requiredPaths[canonicalSchemaPath(t, schemaPath, visibility)] = true
 			}
 		}
-		requireField = func(path string, _ reflect.StructField) bool {
-			return requiredPaths[reflectedPath(path)]
+		// An empty required set cannot match. Leave the optional callback
+		// unset so reflection does not walk the field tree for every member.
+		if len(requiredPaths) != 0 {
+			requireField = func(path string, _ reflect.StructField) bool {
+				return requiredPaths[reflectedPath(path)]
+			}
 		}
 	}
 	argumentPath := path
@@ -107,7 +111,7 @@ func (p *schemaProjector) argument(t reflect.Type, path, property string, schema
 				}
 			}
 		}
-		if nativeAliases && !runtimeSelectionPaths[reflectedPath(path)] {
+		if nativeAliases && (len(runtimeSelectionPaths) == 0 || !runtimeSelectionPaths[reflectedPath(path)]) {
 			if policy, err := registry.TimeInputSchema(field); err != nil {
 				timePolicyErr = err
 			} else if policy != nil {

@@ -229,3 +229,45 @@ func TestNativeAliasMapRequiredRefinements(t *testing.T) {
 		require.Equal(t, tc.valid, result.Valid(), "map value %v: %v", tc.value, result.Errors())
 	}
 }
+
+type optionalAliasRow struct {
+	Name   *string `json:"name,omitempty" format:"inputNames=oldName"`
+	Active *bool   `json:"active,omitempty"`
+}
+
+type optionalAliasBody struct {
+	Rows []optionalAliasRow `json:"rows"`
+}
+
+func TestNativeInputAliasOptionalNestedMembers(t *testing.T) {
+	projector := &schemaProjector{nativeBody: true}
+	for _, required := range []bool{false, true, false} {
+		projector.schemas = map[string]*spec.WireSchema{"Body.Rows.Name": {Required: required}}
+		schema, err := projector.argument(reflect.TypeFor[optionalAliasBody](), "Body", "", nil)
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			input string
+			valid bool
+		}{
+			{`{"rows":[{}]}`, !required},
+			{`{"rows":[{"oldName":"ok"}]}`, true},
+			{`{"rows":[{"name":"ok"}]}`, true},
+			{`{"rows":[{"name":123}]}`, false},
+		} {
+			result, err := gojsonschema.Validate(gojsonschema.NewGoLoader(schema), gojsonschema.NewStringLoader(tc.input))
+			require.NoError(t, err)
+			require.Equal(t, tc.valid, result.Valid(), "required=%v input=%s errors=%v", required, tc.input, result.Errors())
+		}
+	}
+}
+
+func BenchmarkNativeOptionalNestedMembers(b *testing.B) {
+	projector := &schemaProjector{nativeBody: true}
+	typ := reflect.TypeFor[optionalAliasBody]()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := projector.argument(typ, "Body", "", nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
