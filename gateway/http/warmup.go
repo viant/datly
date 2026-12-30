@@ -11,6 +11,7 @@ import (
 	dexec "github.com/viant/datly/exec"
 	druntime "github.com/viant/datly/runtime"
 	"github.com/viant/datly/runtime/route"
+	"github.com/viant/datly/spec"
 	xexec "github.com/viant/xdatly/exec"
 )
 
@@ -26,6 +27,7 @@ type warmupRoute struct {
 	template                  *route.PathTemplate
 	target                    dexec.ComponentTarget
 	operation                 *druntime.Warmup
+	run                       func(context.Context) (int, error)
 	credentials               []string
 	cors                      *corsPolicy
 	apiKeyHeader, apiKeyValue string
@@ -115,6 +117,13 @@ func newWarmupRoutes(rt *druntime.Runtime, c Config) (*warmupRoutes, error) {
 		result.routes[path] = entry
 		result.matches = append(result.matches, entry)
 	}
+	if c.Warmup != nil {
+		for owner, plan := range c.Warmup.Plans {
+			if err := result.addPlan(rt, c, apiPrefix, owner, plan); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if len(result.routes) == 0 {
 		return nil, nil
 	}
@@ -129,6 +138,43 @@ func newWarmupRoutes(rt *druntime.Runtime, c Config) (*warmupRoutes, error) {
 	result.policy = *c.Warmup
 	result.lifetime = c.Warmup.Lifetime
 	return result, nil
+}
+
+func (w *warmupRoutes) addPlan(rt *druntime.Runtime, c Config, apiPrefix string, owner spec.RouteRef, plan WarmupPlan) error {
+	if plan == nil || owner.Method != "GET" || strings.ContainsAny(owner.Path, "{}%*") ||
+		!strings.HasPrefix(owner.Path, apiPrefix+"/") {
+		return fmt.Errorf("warmup plan requires an exact GET route within the API prefix: %s", owner.String())
+	}
+	target, ok := rt.ComponentTargetByMethodPath(owner.Method, owner.Path)
+	if !ok || target.Route != owner {
+		return fmt.Errorf("warmup plan route is not registered: %s", owner.String())
+	}
+	endpoint, _ := rt.RouteByMethodPath(owner.Method, owner.Path)
+	path := w.prefix + strings.TrimPrefix(owner.Path, apiPrefix)
+	template, err := route.CompilePathTemplate(path)
+	if err != nil {
+		return err
+	}
+	for _, native := range w.matches {
+		if template.Overlaps(native.template) {
+			return fmt.Errorf("warmup plan %s overlaps the reader warmup for %s", owner.String(), native.ownerPath)
+		}
+	}
+	if w.routes[path] != nil || len(rt.AllowedMethodsForPath(path)) > 0 {
+		return fmt.Errorf("warmup plan route collides at %s", path)
+	}
+	cors, err := newCORSPolicy(c.routeCORS(endpoint))
+	if err != nil {
+		return err
+	}
+	w.routes[path] = &warmupRoute{target: target, cors: cors, apiKeyHeader: endpoint.APIKeyHeader, apiKeyValue: endpoint.APIKeyValue,
+		run: func(ctx context.Context) (int, error) {
+			options := dexec.ReaderOptionsFromContext(ctx)
+			options.RefreshCache = true
+			return plan(options.Context(ctx), rt)
+		},
+	}
+	return nil
 }
 
 func (h *Handler) serveWarmup(writer stdhttp.ResponseWriter, req *stdhttp.Request) bool {

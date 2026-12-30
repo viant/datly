@@ -23,6 +23,7 @@ import (
 	mcpserver "github.com/viant/datly/mcp/server"
 	authprovider "github.com/viant/datly/runtime/auth/provider"
 	handlerprovider "github.com/viant/datly/runtime/handler/provider"
+	"github.com/viant/datly/spec"
 	sqlreader "github.com/viant/datly/sql/reader"
 	"github.com/viant/datly/standalone/config"
 	"github.com/viant/mcp/server/auth"
@@ -39,6 +40,9 @@ import (
 )
 
 type Options struct {
+	// WarmupPlans adds linked operations to the configured Datly admin warmup
+	// endpoint. Config.Warmup continues to own administrator authorization.
+	WarmupPlans map[spec.RouteRef]gateway.WarmupPlan
 	// AuthorizationProviders are trusted identity adapters referenced by HTTP policy configuration.
 	AuthorizationProviders map[string]gateway.AuthorizationProvider
 	// HTTPMiddleware is statically supplied by the embedding process. It wraps
@@ -142,6 +146,9 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 	if err := options.Config.Validate(); err != nil {
 		return nil, err
 	}
+	if len(options.WarmupPlans) != 0 && options.Config.Warmup == nil {
+		return nil, fmt.Errorf("linked warmup plans require Warmup configuration")
+	}
 	if len(options.Config.MessageBus) != 0 {
 		if options.InvocationMessageBus != nil {
 			return nil, fmt.Errorf("MessageBus configuration and InvocationMessageBus are mutually exclusive")
@@ -184,6 +191,7 @@ func New(ctx context.Context, options Options) (_ *Server, err error) {
 	}
 	s := &Server{httpMiddleware: options.HTTPMiddleware, source: &source{authorizationProviders: maps.Clone(options.AuthorizationProviders), Workspace: options.Workspace, config: options.Config, resources: options.Resources, holders: append([]any(nil), options.Holders...), invocationLogger: options.InvocationLogger, invocationDiffer: options.InvocationDiffer, invocationMessageBus: options.InvocationMessageBus, providers: providers, requireLinked: options.RequireLinked || options.Holders != nil,
 		linkedArtifact: options.LinkedArtifact, linkedOutputRepresentations: maps.Clone(options.LinkedOutputRepresentations), readerRelationDependencies: cloneReaderRelationDependencies(options.ReaderRelationDependencies), requireComponentBinding: options.RequireComponentBinding, toolMetadata: options.ToolMetadata}, done: make(chan struct{}), ready: make(chan struct{}), mcpResourceAuthorizer: options.MCPResourceAuthorizer, mcpBackendForFrontend: options.MCPBackendForFrontend}
+	s.source.warmupPlans = maps.Clone(options.WarmupPlans)
 	s.source.codecFactories, err = normalizeCodecs(options.Codecs)
 	if err != nil {
 		return nil, err

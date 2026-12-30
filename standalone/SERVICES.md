@@ -84,6 +84,14 @@ are resolved during generation staging. The resulting keys apply to components
 and their warmup routes, not to an inferred ambient principal. Document access
 remains separate, consistent with original OpenAPI assembly.
 
+Linked hosts can supply `Options.WarmupPlans` for exact public GET routes
+whose warmup needs application request preparation. The existing warmup POST
+applies the same administrator policy, route API key and execution deadline
+as a declared reader warmup. A plan receives the published generation's
+component invoker with cache refresh enabled. The plan owns the requests it
+executes and receives no caller headers, case selectors or query parameters.
+Plan routes and authored reader warmups cannot overlap.
+
 Meta.OpenApiURI defaults to /v1/api/meta/openapi. When OpenAPI is enabled,
 Meta.DocURI now retains the original empty-to-/v1/api/meta/doc default. Explicit
 whitespace disables either mount. APIPrefix and AllowedSubnet retain their

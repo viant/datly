@@ -68,6 +68,9 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 	}
 	operation := e.operation
 	if selectors != nil {
+		if operation == nil {
+			return result, 400, fmt.Errorf("warmup plan does not accept case selectors")
+		}
 		operation, err = operation.SelectCases(ctx, selectors)
 		if err != nil {
 			if errors.Is(err, druntime.ErrWarmupSelection) {
@@ -82,6 +85,9 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 		policy.Started(started)
 	} else if logger != nil {
 		logger.Info("datly cache warmup started", "reqTraceId", result.TraceID, "target", result.Target)
+	}
+	if e.run != nil {
+		return completeWarmup(ctx, result, e.run)
 	}
 	if policy.InternalCredential != nil && len(e.credentials) > 0 {
 		credential, err := policy.InternalCredential(ctx)
@@ -102,7 +108,6 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 	if err := ctx.Err(); err != nil {
 		return result, warmupErrorStatus(ctx, 500), err
 	}
-	result.Status = "ok"
 	// SQLX controls the reporting interval. The last index event can precede
 	// publication, so only the operation result determines warmup success.
 	if logger != nil && execution != nil {
@@ -115,7 +120,13 @@ func (e *warmupRoute) execute(ctx context.Context, policy WarmupConfig, req *std
 			})
 		}
 	}
-	result.Groups, err = operation.Run(ctx)
+	return completeWarmup(ctx, result, operation.Run)
+}
+
+func completeWarmup(ctx context.Context, result WarmupResult, run func(context.Context) (int, error)) (WarmupResult, int, error) {
+	result.Status = "ok"
+	var err error
+	result.Groups, err = run(ctx)
 	if err == nil {
 		err = ctx.Err()
 	}

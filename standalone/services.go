@@ -26,7 +26,7 @@ func (s *source) services(ctx context.Context, logger *slog.Logger) (runtime.Obs
 	s.http.AuthorizationProviders = s.authorizationProviders
 	if policy := s.config.Warmup; policy != nil {
 		admin := *policy.Admin
-		s.http.Warmup = &gateway.WarmupConfig{Timeout: time.Duration(policy.TimeoutMs) * time.Millisecond, AdminHeaders: []string{admin.APIKeyHeader}, Authorize: func(ctx context.Context, request *http.Request, _ exec.ComponentTarget) error {
+		s.http.Warmup = &gateway.WarmupConfig{Timeout: time.Duration(policy.TimeoutMs) * time.Millisecond, AdminHeaders: []string{admin.APIKeyHeader}, Plans: s.warmupPlans, Authorize: func(ctx context.Context, request *http.Request, _ exec.ComponentTarget) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}

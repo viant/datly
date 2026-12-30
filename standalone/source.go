@@ -38,6 +38,7 @@ import (
 )
 
 type source struct {
+	warmupPlans             map[spec.RouteRef]gateway.WarmupPlan
 	authorizationProviders  map[string]gateway.AuthorizationProvider
 	linkedArtifact          *exec.LinkedArtifact
 	requireComponentBinding bool

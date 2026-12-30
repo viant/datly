@@ -122,6 +122,10 @@ type WarmupConfig struct {
 	Lifetime  *WarmupLifetime
 	Timeout   time.Duration
 	Authorize func(context.Context, *stdhttp.Request, dexec.ComponentTarget) error
+	// Plans are linked host operations for exact public reader routes that need
+	// request preparation beyond declarative reader cases. The handler supplies
+	// the generation's invoker and never passes the caller's inputs to a plan.
+	Plans map[spec.RouteRef]WarmupPlan
 	// InternalCredential, when set, supplies a server-owned JWT after administrator
 	// authorization. It replaces caller JWT values only for this warmup invocation.
 	InternalCredential func(context.Context) (string, error)
@@ -135,6 +139,8 @@ type WarmupConfig struct {
 	// even after client cancellation. Callbacks must support concurrent requests.
 	Completed func(WarmupResult, error)
 }
+
+type WarmupPlan func(context.Context, dexec.ComponentInvoker) (int, error)
 
 // HandlerInput carries canonical registrations only during HTTP staging.
 // They are consumed to freeze documents, never exposed as a mutable registry.
