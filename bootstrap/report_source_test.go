@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/viant/bindly/resource"
+	"github.com/viant/datly/runtime/registry"
 	"github.com/viant/datly/spec"
+	dsql "github.com/viant/datly/sql"
 )
 
 type reportSourceRow struct {
@@ -74,6 +76,12 @@ func TestReportSourceIncludesCompiledRelationsWithoutMutatingArtifact(t *testing
 	})
 	require.NoError(t, err)
 	require.Empty(t, artifact.Component.RootView.Relations)
+	reader, err := artifact.ReaderCompilation().NewExecution(ReaderRuntimeConfig{SQL: &dsql.SQLComponent{}})
+	require.NoError(t, err)
+	registered, err := artifact.Registration(registry.RegisteredComponent{Reader: reader})
+	require.NoError(t, err)
+	require.Len(t, registered.Component.RootView.Relations, 1)
+	require.Equal(t, "Lookup", registered.Component.RootView.Relations[0].Holder)
 	snapshot := artifact.ReportSourceComponent()
 	require.Len(t, snapshot.RootView.Relations, 1)
 	relation := snapshot.RootView.Relations[0]
@@ -84,6 +92,8 @@ func TestReportSourceIncludesCompiledRelationsWithoutMutatingArtifact(t *testing
 	}, relation.On)
 	relation.On[0].ParentColumn = "changed"
 	relation.View.Source.SQL = "changed"
+	require.Equal(t, "country", registered.Component.RootView.Relations[0].On[0].ParentColumn)
+	registered.Component.RootView.Relations[0].On[0].ParentColumn = "mutated"
 	snapshot.RootView.Source.SQL = "changed"
 	again := artifact.ReportSourceComponent()
 	require.Equal(t, "country", again.RootView.Relations[0].On[0].ParentColumn)

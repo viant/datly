@@ -2,9 +2,11 @@ package bootstrap
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/viant/bindly/locator"
 	"github.com/viant/datly/runtime/registry"
+	"github.com/viant/datly/spec"
 )
 
 // Registration combines artifact-owned metadata/named handler selection with
@@ -26,6 +28,17 @@ func (a *Artifact) Registration(runtime registry.RegisteredComponent) (*registry
 		return nil, fmt.Errorf("runtime component %s requires a handler or reader", a.Component.Key.String())
 	}
 	runtime.Component = a.Component.Clone()
+	// Linked reports authorize lookup holders against the registered source.
+	// A join authored on the row type may exist only in the compiled reader.
+	if root := runtime.Component.RootView; root != nil && a.Reader != nil && a.Reader.Root != nil && a.Reader.Root.View != nil {
+		for _, lookup := range readerReportRelations(a.Reader.Root.View) {
+			if !slices.ContainsFunc(root.Relations, func(r *spec.Relation) bool {
+				return r != nil && r.Holder == lookup.Holder
+			}) {
+				root.Relations = append(root.Relations, lookup)
+			}
+		}
+	}
 	runtime.Documentation = a.Documentation
 	runtime.Input = a.Input
 	runtime.Output = a.Output

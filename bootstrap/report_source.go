@@ -44,7 +44,12 @@ func reportComponentWithView(result *spec.Component, root *data.View) *spec.Comp
 			}
 		}
 	}
-	result.RootView.Relations = nil
+	result.RootView.Relations = readerReportRelations(root)
+	return result
+}
+
+func readerReportRelations(root *data.View) []*spec.Relation {
+	var relations []*spec.Relation
 	for _, relation := range root.Relations {
 		if relation.IsOutput() {
 			continue
@@ -60,9 +65,9 @@ func reportComponentWithView(result *spec.Component, root *data.View) *spec.Comp
 				ChildNamespace: child.Namespace, ChildColumn: child.OutputColumn(),
 			})
 		}
-		result.RootView.Relations = append(result.RootView.Relations, projected)
+		relations = append(relations, projected)
 	}
-	return result
+	return relations
 }
 
 func (c *artifactCompiler) compileHandlerReportSource(component *spec.Component) (*spec.Component, error) {
