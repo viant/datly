@@ -19,16 +19,22 @@ type lazyCatalog struct {
 	targets    map[string]spec.Key
 	components map[string]spec.Key
 	toolRules  map[string][]string
-	prepared   map[string]*registry.RegisteredComponent
-	active     atomic.Pointer[Service]
+	active     atomic.Pointer[lazyCatalogSnapshot]
 	mu         sync.Mutex
+}
+
+// The prepared registrations and the service built from them are published
+// together. A cold preparation only mutates its own staging map.
+type lazyCatalogSnapshot struct {
+	service  *Service
+	prepared map[string]*registry.RegisteredComponent
 }
 
 func newLazyCatalog(config Config, base *Service) (*lazyCatalog, error) {
 	if config.Loader == nil {
 		return nil, fmt.Errorf("indexed MCP component loader is required")
 	}
-	result := &lazyCatalog{config: config, base: append([]*registry.RegisteredComponent(nil), config.Components...), targets: map[string]spec.Key{}, components: map[string]spec.Key{}, prepared: map[string]*registry.RegisteredComponent{}}
+	result := &lazyCatalog{config: config, base: append([]*registry.RegisteredComponent(nil), config.Components...), targets: map[string]spec.Key{}, components: map[string]spec.Key{}}
 	result.toolRules = make(map[string][]string)
 	baseKeys := map[string]bool{}
 	for _, component := range config.Components {
@@ -72,15 +78,21 @@ func newLazyCatalog(config Config, base *Service) (*lazyCatalog, error) {
 	}
 	detached := *base
 	detached.lazy = nil
-	result.active.Store(&detached)
+	result.active.Store(&lazyCatalogSnapshot{service: &detached})
 	return result, nil
 }
 
-func (l *lazyCatalog) service() *Service { return l.active.Load() }
+func (l *lazyCatalog) service() *Service { return l.active.Load().service }
 
 func (l *lazyCatalog) prepareTool(ctx context.Context, name string) error {
 	key, ok := l.targets[strings.TrimSpace(name)]
 	if !ok {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if l.active.Load().prepared[key.String()] != nil {
 		return nil
 	}
 	return l.prepare(ctx, []spec.Key{key})
@@ -101,10 +113,11 @@ func (l *lazyCatalog) prepare(ctx context.Context, keys []spec.Key) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(keys) == 1 && l.prepared[keys[0].String()] != nil {
+	current := l.active.Load()
+	if len(keys) == 1 && current.prepared[keys[0].String()] != nil {
 		return nil
 	}
-	staged := clonePrepared(l.prepared)
+	staged := clonePrepared(current.prepared)
 	changed := false
 	if err := l.prepareClosure(ctx, staged, &changed, keys); err != nil {
 		return err
@@ -141,12 +154,14 @@ func (l *lazyCatalog) prepare(ctx context.Context, keys []spec.Key) error {
 		return err
 	}
 	if l.config.EnableDescribeTool {
-		entry, _ := l.service().registry.ToolRegistry.Get(DescribeToolName)
+		entry, _ := current.service.registry.ToolRegistry.Get(DescribeToolName)
 		compiled.catalog.describeToolEnabled = true
 		compiled.registry.RegisterTool(entry)
 	}
-	l.prepared = staged
-	l.active.Store(compiled)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.active.Store(&lazyCatalogSnapshot{service: compiled, prepared: staged})
 	return nil
 }
 

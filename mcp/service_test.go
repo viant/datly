@@ -400,7 +400,7 @@ func TestIndexedLazyToolPreparationFailureDoesNotPoisonRetry(t *testing.T) {
 	if _, ok := service.Registry().ToolRegistry.Get("indexed.lazy"); ok {
 		t.Fatal("failed preparation published the tool")
 	}
-	if service.lazy.prepared[tool.Component.Key.String()] != nil {
+	if service.lazy.active.Load().prepared[tool.Component.Key.String()] != nil {
 		t.Fatal("failed preparation marked the tool prepared")
 	}
 	loader.resolve = true

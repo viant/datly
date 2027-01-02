@@ -33,7 +33,10 @@ func Release(ctx context.Context) { releasePinned(ctx) }
 // owned by the original upstream handler. Published registries are never changed.
 func (h *Handler) forRequest(ctx context.Context) (context.Context, *Handler, *jsonrpc.Error) {
 	if h.source == nil {
-		return ctx, h, nil
+		if h.service == nil {
+			return ctx, h, nil
+		}
+		return ctx, h.withService(h.service), nil
 	}
 	ctx, err := h.source.pin(ctx)
 	if err != nil {
@@ -53,19 +56,31 @@ func (h *Handler) forRequest(ctx context.Context) (context.Context, *Handler, *j
 		}
 	}
 	service, _ := h.source.service(ctx)
+	return ctx, h.withService(service), nil
+}
+
+func (h *Handler) withService(service Service) *Handler {
 	copy := *h
 	base := *h.DefaultHandler
 	base.Registry = service.Registry()
 	copy.DefaultHandler = &base
 	copy.service = service
 	copy.source = nil
-	return ctx, &copy, nil
+	return &copy
+}
+
+func (h *Handler) Implements(method string) bool {
+	if h.source == nil && h.service != nil {
+		has, _ := h.service.Registry().Methods.Get(method)
+		return has
+	}
+	return h.DefaultHandler.Implements(method)
 }
 
 // ImplementsContext is consumed at the native JSON-RPC ingress after pinning.
 func (h *Handler) ImplementsContext(ctx context.Context, method string) bool {
 	if h.source == nil {
-		return h.DefaultHandler.Implements(method)
+		return h.Implements(method)
 	}
 	ctx, err := h.source.pin(ctx)
 	if err != nil {
